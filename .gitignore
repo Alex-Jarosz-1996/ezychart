@@ -22,8 +22,8 @@ dist/
 .vite/
 
 # Go binaries
-gateway/gateway
-backtest/backtest
+src/gateway/gateway
+src/backtest/backtest
 
 # Docker
 *.log

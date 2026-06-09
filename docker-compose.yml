@@ -13,8 +13,8 @@ services:
       retries: 5
 
   backend:
-    build: ./backend
-    env_file: ./backend/.env
+    build: ./src/backend
+    env_file: ./src/backend/.env
     environment:
       - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379
       - CORS_ORIGINS=http://localhost:5173,http://localhost:5174
@@ -32,10 +32,10 @@ services:
         max-file: "5"
 
   backtest:
-    build: ./backtest
+    build: ./src/backtest
     expose:
       - "8090"
-    env_file: ./backend/.env
+    env_file: ./src/backend/.env
     networks:
       - backend_net
     depends_on:
@@ -48,10 +48,10 @@ services:
         max-file: "5"
 
   gateway:
-    build: ./gateway
+    build: ./src/gateway
     expose:
       - "8080"
-    env_file: ./backend/.env
+    env_file: ./src/backend/.env
     environment:
       - FASTAPI_URL=http://backend:8000
       - BACKTEST_URL=http://backtest:8090
@@ -78,7 +78,7 @@ services:
         max-file: "5"
 
   frontend:
-    build: ./frontend
+    build: ./src/frontend
     ports:
       - "80:80"
       - "443:443"

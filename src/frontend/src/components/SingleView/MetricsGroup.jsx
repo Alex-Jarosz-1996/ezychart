@@ -72,7 +72,8 @@ function fmtNum(n, key) {
   }
 
   let formatted
-  if (Math.abs(value) >= 1e9) formatted = `${(value / 1e9).toFixed(2)}B`
+  if (Math.abs(value) >= 1e12) formatted = `${(value / 1e12).toFixed(2)}T`
+  else if (Math.abs(value) >= 1e9) formatted = `${(value / 1e9).toFixed(2)}B`
   else if (Math.abs(value) >= 1e6) formatted = `${(value / 1e6).toFixed(2)}M`
   else formatted = value.toFixed(2)
 

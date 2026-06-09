@@ -36,7 +36,8 @@ function fmtNum(n, format) {
   let prefix = format === 'dollar' ? '$' : ''
   let suffix = (format === 'percent' || format === 'percent_decimal') ? '%' : ''
   let formatted
-  if (Math.abs(value) >= 1e9) formatted = `${(value / 1e9).toFixed(2)}B`
+  if (Math.abs(value) >= 1e12) formatted = `${(value / 1e12).toFixed(2)}T`
+  else if (Math.abs(value) >= 1e9) formatted = `${(value / 1e9).toFixed(2)}B`
   else if (Math.abs(value) >= 1e6) formatted = `${(value / 1e6).toFixed(2)}M`
   else formatted = typeof value === 'number' ? value.toFixed(2) : value
   return `${prefix}${formatted}${suffix}`

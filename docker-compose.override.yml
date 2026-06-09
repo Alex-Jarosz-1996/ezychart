@@ -1,4 +1,4 @@
 services:
   frontend:
     volumes:
-      - ./frontend/nginx.dev.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./src/frontend/nginx.dev.conf:/etc/nginx/conf.d/default.conf:ro

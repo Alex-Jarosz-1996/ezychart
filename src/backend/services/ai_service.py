@@ -104,14 +104,15 @@ async def chat_stream(message: str, history: list[dict]) -> AsyncGenerator[str, 
 
             had_tool_calls = True
             messages.append(msg)
-            tool_results = await asyncio.gather(*[
-                _execute_tool_call(tc) for tc in tool_calls
-            ])
+            tool_results = await asyncio.gather(
+                *[_execute_tool_call(tc) for tc in tool_calls]
+            )
             messages.extend(tool_results)
 
         # Stream the final text response (tools omitted so model generates prose).
         async with client.stream(
-            "POST", _OR_URL,
+            "POST",
+            _OR_URL,
             headers={"Authorization": f"Bearer {_OR_API_KEY}"},
             json={"model": _OR_MODEL, "messages": messages, "stream": True},
             timeout=60,

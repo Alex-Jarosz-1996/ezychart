@@ -53,6 +53,12 @@ describe('CompareTable', () => {
     expect(screen.getByText('$2.95B')).toBeInTheDocument()
   })
 
+  it('formats marketCap with T suffix for trillion-scale values', () => {
+    const data = makeData({ financials: { metrics: { valuation: { marketCap: 4_400_000_000_000, peTTM: { value: 28.4 }, pb: { value: 3.1 }, eps: { value: 6.57 } }, returns: { roeTTM: { value: 1.47 }, roaTTM: { value: 0.28 } }, margins: { grossMarginTTM: 45.96, netProfitMarginTTM: 26.44 }, debt: { totalDebtToEquity: { value: 1.77 } }, cashFlow: { fcfPerShareTTM: { value: 7.3 } } } } })
+    render(<CompareTable tickers={['AAPL']} data={data} onRemove={() => {}} />)
+    expect(screen.getByText('$4.40T')).toBeInTheDocument()
+  })
+
   it('formats percent_decimal ROE with % suffix', () => {
     render(<CompareTable tickers={['AAPL']} data={makeData()} onRemove={() => {}} />)
     expect(screen.getByText('147.00%')).toBeInTheDocument()

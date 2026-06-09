@@ -43,9 +43,14 @@ describe('MetricsGroup', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('formats large dollar numbers with B/M suffix', () => {
+  it('formats large dollar numbers with B suffix', () => {
     render(<MetricsGroup title="Valuation" data={{ enterpriseValue: 3_100_000_000 }} />)
     expect(screen.getByText('$3.10B')).toBeInTheDocument()
+  })
+
+  it('formats trillion dollar numbers with T suffix', () => {
+    render(<MetricsGroup title="Valuation" data={{ marketCap: 4_400_000_000_000 }} />)
+    expect(screen.getByText('$4.40T')).toBeInTheDocument()
   })
 
   // collapse toggle

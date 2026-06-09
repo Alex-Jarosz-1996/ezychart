@@ -22,13 +22,32 @@ from services import mcp_service
 
 
 class _JsonFormatter(logging.Formatter):
-    _SKIP = frozenset({
-        "name", "msg", "args", "levelname", "levelno", "pathname",
-        "filename", "module", "exc_info", "exc_text", "stack_info",
-        "lineno", "funcName", "created", "msecs", "relativeCreated",
-        "thread", "threadName", "processName", "process", "taskName",
-        "message",
-    })
+    _SKIP = frozenset(
+        {
+            "name",
+            "msg",
+            "args",
+            "levelname",
+            "levelno",
+            "pathname",
+            "filename",
+            "module",
+            "exc_info",
+            "exc_text",
+            "stack_info",
+            "lineno",
+            "funcName",
+            "created",
+            "msecs",
+            "relativeCreated",
+            "thread",
+            "threadName",
+            "processName",
+            "process",
+            "taskName",
+            "message",
+        }
+    )
 
     def format(self, record: logging.LogRecord) -> str:
         entry: dict = {
@@ -62,7 +81,9 @@ _NO_LOG_PATHS = {"/health"}
 
 
 async def _rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
-    response = JSONResponse({"detail": f"Rate limit exceeded: {exc.detail}"}, status_code=429)
+    response = JSONResponse(
+        {"detail": f"Rate limit exceeded: {exc.detail}"}, status_code=429
+    )
     response.headers["Retry-After"] = "60"
     return response
 
@@ -99,7 +120,7 @@ async def _log_requests(request: Request, call_next):
                 "status": response.status_code,
                 "ms": ms,
                 "ip": request.headers.get("X-Real-IP")
-                    or getattr(request.client, "host", "-"),
+                or getattr(request.client, "host", "-"),
             },
         )
     response.headers["X-Request-ID"] = request_id

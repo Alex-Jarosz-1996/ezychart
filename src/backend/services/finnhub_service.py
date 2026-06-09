@@ -61,7 +61,9 @@ def build_metrics(symbol: str) -> dict:
         "valuation": {
             "52WeekHigh": metric.get("52WeekHigh"),
             "52WeekLow": metric.get("52WeekLow"),
-            "marketCap": metric.get("marketCapitalization"),
+            "marketCap": metric.get("marketCapitalization") * 1_000_000
+            if metric.get("marketCapitalization") is not None
+            else None,
             "dividendYieldTTM": metric.get("currentDividendYieldTTM"),
             "dividendPerShareTTM": metric.get("dividendPerShareTTM"),
             "epsGrowthTTMYoy": metric.get("epsGrowthTTMYoy"),
@@ -99,7 +101,9 @@ def build_metrics(symbol: str) -> dict:
             "cashPerShareAnnual": metric.get("cashPerSharePerShareAnnual"),
         },
         "ev": {
-            "enterpriseValue": metric.get("enterpriseValue"),
+            "enterpriseValue": metric.get("enterpriseValue") * 1_000_000
+            if metric.get("enterpriseValue") is not None
+            else None,
             "evEbitdaTTM": latest("evEbitdaTTM"),
             "evRevenueTTM": latest("evRevenueTTM"),
             "evFreeCashFlowTTM": metric.get("currentEv/freeCashFlowTTM"),
