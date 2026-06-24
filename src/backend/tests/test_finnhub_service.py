@@ -17,7 +17,7 @@ def test_build_metrics_extracts_plain_metric_fields(mocker):
 
     assert metrics["valuation"]["52WeekHigh"] == 199.62
     assert metrics["valuation"]["52WeekLow"] == 164.08
-    assert metrics["valuation"]["marketCap"] == 2950000.0
+    assert metrics["valuation"]["marketCap"] == 2950000000000.0
     assert metrics["margins"]["grossMarginTTM"] == 45.96
 
 

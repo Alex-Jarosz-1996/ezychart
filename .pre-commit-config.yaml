@@ -24,3 +24,33 @@ repos:
           - cachetools==5.5.2
           - types-cachetools
           - fastapi==0.115.12
+
+  - repo: local
+    hooks:
+      - id: pytest-backend
+        name: pytest (backend)
+        entry: bash -c 'cd src/backend && ./venv/bin/python -m pytest -q'
+        language: system
+        files: ^src/backend/
+        pass_filenames: false
+
+      - id: vitest-frontend
+        name: vitest (frontend)
+        entry: bash -c 'cd src/frontend && npm test --silent'
+        language: system
+        files: ^src/frontend/
+        pass_filenames: false
+
+      - id: gotest-gateway
+        name: go test (gateway)
+        entry: bash -c 'cd src/gateway && go test ./...'
+        language: system
+        files: ^src/gateway/
+        pass_filenames: false
+
+      - id: gotest-backtest
+        name: go test (backtest)
+        entry: bash -c 'cd src/backtest && go test ./...'
+        language: system
+        files: ^src/backtest/
+        pass_filenames: false
