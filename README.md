@@ -91,7 +91,7 @@ A floating chat panel powered by Claude via OpenRouter. Maintains a per-session 
 
 ### API keys
 
-All keys go in `backend/.env`:
+All keys go in `src/backend/.env`:
 
 ```dotenv
 # Auth
@@ -173,7 +173,7 @@ Redis listens on `localhost:6379` by default.
 #### Backend
 
 ```bash
-cd backend
+cd src/backend
 python3 -m venv venv
 venv/bin/pip install -r requirements-dev.txt
 venv/bin/uvicorn main:app --reload --port 8000
@@ -189,7 +189,7 @@ fuser -k 8000/tcp
 #### Go gateway
 
 ```bash
-cd gateway
+cd src/gateway
 FASTAPI_URL=http://localhost:8000 REDIS_URL=localhost:6379 go run .
 ```
 
@@ -203,7 +203,7 @@ fuser -k 8080/tcp
 #### Go backtest service
 
 ```bash
-cd backtest
+cd src/backtest
 JWT_SECRET=<same_value_as_backend_env> go run .
 ```
 
@@ -212,11 +212,11 @@ Listens on `:8090`.
 #### Frontend
 
 ```bash
-cd frontend
+cd src/frontend
 npm install
 ```
 
-Create `frontend/.env` and point it at the gateway:
+Create `src/frontend/.env` and point it at the gateway:
 
 ```dotenv
 VITE_API_URL=http://localhost:8080/api
@@ -239,7 +239,7 @@ App: `http://localhost:5173`
 96 tests — no real API calls are made; all external services are mocked.
 
 ```bash
-cd backend
+cd src/backend
 venv/bin/pytest tests/ -v
 ```
 
@@ -260,7 +260,7 @@ venv/bin/pytest tests/ -v
 104 tests — no backend connection required.
 
 ```bash
-cd frontend
+cd src/frontend
 npm test          # single run
 npm run test:watch  # watch mode
 ```
@@ -284,7 +284,7 @@ npm run test:watch  # watch mode
 33 tests — uses an in-memory [miniredis](https://github.com/alicebob/miniredis) server; no real Redis required.
 
 ```bash
-cd gateway
+cd src/gateway
 go test ./tests/... -v
 
 # Run a single test
@@ -302,7 +302,7 @@ go test ./tests/... -run TestHandleAPI_CacheHit -v
 40 tests — pure unit tests, no network or Redis required.
 
 ```bash
-cd backtest
+cd src/backtest
 go test . -v
 ```
 
