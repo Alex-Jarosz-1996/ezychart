@@ -47,7 +47,8 @@ test('shows error message on API failure', async () => {
 
 test('calls onUnauthorized on 401 error', async () => {
   const onUnauthorized = vi.fn()
-  vi.spyOn(api, 'fetchOptionsChain').mockRejectedValue(new Error('Unauthorized'))
+  const unauth = Object.assign(new Error('Invalid token'), { status: 401 })
+  vi.spyOn(api, 'fetchOptionsChain').mockRejectedValue(unauth)
 
   render(<OptionsChain symbol="AAPL" token="tok" onUnauthorized={onUnauthorized} />)
 

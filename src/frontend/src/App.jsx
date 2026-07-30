@@ -109,7 +109,7 @@ export default function App() {
       setQuote(q)
       setFinancials(f)
     } catch (e) {
-      if (e.message === 'Unauthorized' || e.message.includes('401')) { handle401(); return }
+      if (e.status === 401) { handle401(); return }
       setSingleError(e.message)
     } finally {
       setSingleLoading(false)
@@ -122,7 +122,7 @@ export default function App() {
       const [q, f] = await fetchAll(symbol, token)
       setCompareData((prev) => ({ ...prev, [symbol]: { quote: q, financials: f } }))
     } catch (e) {
-      if (e.message === 'Unauthorized' || e.message.includes('401')) { handle401(); return }
+      if (e.status === 401) { handle401(); return }
       setCompareData((prev) => ({ ...prev, [symbol]: { error: e.message } }))
     }
   }

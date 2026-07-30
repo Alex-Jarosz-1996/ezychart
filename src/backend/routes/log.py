@@ -1,9 +1,10 @@
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from core.dependencies import get_current_user
 from core.limiter import limiter
 
 logger = logging.getLogger("frontend")
@@ -20,7 +21,7 @@ class _LogEntry(BaseModel):
 
 @router.post("/log", status_code=204)
 @limiter.limit("60/minute")
-async def receive_log(request: Request, body: _LogEntry):
+async def receive_log(request: Request, body: _LogEntry, _=Depends(get_current_user)):
     """Accept structured log events from the frontend."""
     logger.log(
         _LEVEL_MAP[body.level],

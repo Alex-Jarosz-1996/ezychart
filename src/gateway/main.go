@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"gateway/core"
@@ -111,10 +113,26 @@ func main() {
 	mux.HandleFunc("/api/quota/status", authMiddleware(gw.HandleQuotaStatus))
 	mux.HandleFunc("/api/", gw.HandleAPI)
 
-	slog.Info("gateway listening", "addr", ":8080", "fastapi", fastapiURL, "backtest", backtestURL)
-	if err := http.ListenAndServe(":8080", loggingMiddleware(mux)); err != nil {
-		slog.Error("server error", "error", err)
-		os.Exit(1)
+	srv := &http.Server{Addr: ":8080", Handler: loggingMiddleware(mux)}
+
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		slog.Info("gateway listening", "addr", ":8080", "fastapi", fastapiURL, "backtest", backtestURL)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("server error", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	<-sigCtx.Done()
+	slog.Info("shutting down gateway")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		slog.Error("graceful shutdown failed", "error", err)
 	}
 }
 

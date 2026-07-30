@@ -1,9 +1,18 @@
+import { TOKEN_KEY } from '../constants.js'
+
 const _BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api'
 
 function _ship(level, message, context) {
+  let token = null
+  try { token = localStorage.getItem(TOKEN_KEY) } catch { /* ignore */ }
+  if (!token) return // /api/log requires auth; drop pre-login logs silently
+
   fetch(`${_BASE}/log`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
     body: JSON.stringify({ level, message, context }),
     keepalive: true,
   }).catch(() => {}) // never surface logging errors to the caller

@@ -8,10 +8,16 @@ function _toMessage(status, err) {
   return 'Request failed'
 }
 
+function _httpError(status, err) {
+  const e = new Error(_toMessage(status, err))
+  e.status = status
+  return e
+}
+
 const handle = async (res) => {
   if (!res.ok) {
     const err = await res.json().catch(() => null)
-    throw new Error(_toMessage(res.status, err))
+    throw _httpError(res.status, err)
   }
   return res.json()
 }
@@ -58,7 +64,7 @@ export async function* streamChatMessage(message, history, token) {
   })
   if (!resp.ok) {
     const err = await resp.json().catch(() => null)
-    throw new Error(_toMessage(resp.status, err))
+    throw _httpError(resp.status, err)
   }
 
   const reader = resp.body.getReader()

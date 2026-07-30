@@ -44,7 +44,7 @@ export default function OptionsChain({ symbol, token, onUnauthorized }) {
     fetchOptionsChain(symbol, token, strikePrice)
       .then(setData)
       .catch((e) => {
-        if (e.message === 'Unauthorized' || e.message.includes('401')) {
+        if (e.status === 401) {
           onUnauthorized()
           return
         }
