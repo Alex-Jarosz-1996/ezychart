@@ -108,6 +108,20 @@ services:
     depends_on:
       gateway:
         condition: service_healthy
+    healthcheck:
+      # 127.0.0.1, not localhost: the base image's IPv6 entrypoint script runs
+      # before the template is rendered, so its `listen [::]:80` is overwritten
+      # and nginx ends up IPv4-only. localhost resolves to ::1 first and the
+      # probe would fail against a perfectly healthy container.
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/nginx-health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
 networks:
   frontend_net:

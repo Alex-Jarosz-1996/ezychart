@@ -6,20 +6,47 @@ on:
     types: [completed]
     branches: [main]
 
+# Two pushes in quick succession would otherwise run two `docker compose up
+# --build` against the same host at the same time. Queue instead of cancelling:
+# a half-finished deploy must be allowed to finish or roll back.
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    if: github.event.workflow_run.conclusion == 'success'
+    # Deploy only a green CI run from main.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+
+    # Gives the deploy its own scoped secrets and a place to attach protection
+    # rules (required reviewers, wait timers) without touching this file.
+    environment:
+      name: production
 
     steps:
-      - name: Deploy to server
+      - name: Deploy ${{ github.event.workflow_run.head_sha }}
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
+          # Without this the remote shell keeps going after a failed command and
+          # the step's status comes from whatever ran last — which is how a
+          # failed deploy ends up reported as a successful one.
+          script_stop: true
+          # Images are built on the host; the default 10m is not always enough.
+          command_timeout: 20m
           script: |
+            set -Eeuo pipefail
             cd ~/ezychart
-            git pull origin main
-            docker compose up --build -d
-            docker image prune -f
+            git fetch --quiet origin
+
+            # Run the deploy script from the commit being deployed, copied out
+            # of the working tree first so the git reset inside it cannot pull
+            # the script out from under bash mid-execution.
+            git show ${{ github.event.workflow_run.head_sha }}:scripts/deploy.sh > /tmp/ezychart-deploy.sh
+            chmod +x /tmp/ezychart-deploy.sh
+            /tmp/ezychart-deploy.sh ${{ github.event.workflow_run.head_sha }}

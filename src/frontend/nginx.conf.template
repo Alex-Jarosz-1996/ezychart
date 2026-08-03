@@ -2,6 +2,15 @@
 server {
     listen 80;
     server_name ${DOMAIN};
+
+    # Container health probe. Answers on plain HTTP so the healthcheck needs no
+    # certificate, and sits before the redirect so it is not turned into a 301.
+    location = /nginx-health {
+        access_log off;
+        add_header Content-Type text/plain;
+        return 200 "ok\n";
+    }
+
     return 301 https://$host$request_uri;
 }
 
