@@ -24,6 +24,30 @@ const (
 	backtestRateWindow = time.Minute
 )
 
+// Server timeouts. This service does not stream, so every phase of a request
+// can be bounded — unlike the gateway, which must leave WriteTimeout unset for
+// SSE. ReadTimeout covers the price array upload (capped at 512 KB by
+// MaxBytesReader in handleRun); WriteTimeout sits above nginx's 30s
+// proxy_read_timeout so nginx is the one that reports a slow backtest.
+const (
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	writeTimeout      = 60 * time.Second
+	idleTimeout       = 120 * time.Second
+)
+
+// newServer builds the backtest service's HTTP server with its timeout policy.
+func newServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+	}
+}
+
 type ipWindow struct {
 	count     int
 	windowEnd time.Time
@@ -109,7 +133,7 @@ func main() {
 	mux.HandleFunc("/api/backtest/run", rateLimitMiddleware(authMiddleware(handleRun)))
 
 	port := getenv("PORT", "8090")
-	srv := &http.Server{Addr: ":" + port, Handler: mux}
+	srv := newServer(":"+port, mux)
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

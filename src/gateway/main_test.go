@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -182,5 +183,69 @@ func TestHealthIsPublic(t *testing.T) {
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status=%d, want 200 — health must stay public for container checks", w.Code)
+	}
+}
+
+// --- Server timeouts ---
+
+func TestServerTimeoutsAreConfigured(t *testing.T) {
+	srv := newServer(":0", http.NewServeMux())
+
+	if srv.ReadHeaderTimeout != readHeaderTimeout {
+		t.Errorf("ReadHeaderTimeout=%v, want %v", srv.ReadHeaderTimeout, readHeaderTimeout)
+	}
+	if srv.ReadTimeout != readTimeout {
+		t.Errorf("ReadTimeout=%v, want %v", srv.ReadTimeout, readTimeout)
+	}
+	if srv.IdleTimeout != idleTimeout {
+		t.Errorf("IdleTimeout=%v, want %v", srv.IdleTimeout, idleTimeout)
+	}
+}
+
+// WriteTimeout caps the entire response, so setting it would truncate the SSE
+// stream on /api/chat. This test exists to stop a well-meaning "complete the
+// timeouts" change from breaking streaming.
+func TestWriteTimeoutStaysUnsetForSSE(t *testing.T) {
+	srv := newServer(":0", http.NewServeMux())
+
+	if srv.WriteTimeout != 0 {
+		t.Errorf("WriteTimeout=%v, want 0 — a non-zero value truncates the /api/chat SSE stream", srv.WriteTimeout)
+	}
+}
+
+// A connection that opens and then dribbles headers must be dropped rather than
+// held open indefinitely. ReadHeaderTimeout is shortened here to keep the test
+// fast; the production value is asserted separately above.
+func TestSlowHeaderConnectionIsDropped(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+
+	srv := newServer(ln.Addr().String(), http.NewServeMux())
+	srv.ReadHeaderTimeout = 200 * time.Millisecond
+	go srv.Serve(ln) //nolint:errcheck — returns ErrServerClosed on Close
+	t.Cleanup(func() { srv.Close() })
+
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	// Request headers are never terminated, so the server is left waiting.
+	if _, err := conn.Write([]byte("GET /health HTTP/1.1\r\nHost: localhost\r\n")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	// With the timeout in place the server closes (or 408s) promptly. Without
+	// it this read blocks until the deadline below.
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	start := time.Now()
+	_, _ = conn.Read(make([]byte, 1))
+	elapsed := time.Since(start)
+
+	if elapsed > 3*time.Second {
+		t.Errorf("connection held open for %v — ReadHeaderTimeout did not fire", elapsed)
 	}
 }

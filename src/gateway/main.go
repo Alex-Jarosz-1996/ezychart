@@ -106,7 +106,7 @@ func main() {
 
 	gw := core.NewGateway(db, core.NewProxy(target, db), core.NewBacktestProxy(backtestTarget))
 
-	srv := &http.Server{Addr: ":8080", Handler: loggingMiddleware(newMux(gw))}
+	srv := newServer(":8080", loggingMiddleware(newMux(gw)))
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -126,6 +126,32 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("graceful shutdown failed", "error", err)
+	}
+}
+
+// Server timeouts. ReadHeaderTimeout and IdleTimeout are the slow-loris
+// defence: without them a connection can hold a server slot indefinitely by
+// dribbling out headers or simply going quiet after the handshake.
+const (
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	idleTimeout       = 120 * time.Second
+)
+
+// newServer builds the gateway's HTTP server with its timeout policy.
+//
+// WriteTimeout is deliberately left at zero. It caps the time from the end of
+// the request headers to the end of the response, which for an SSE stream is
+// the whole conversation — setting it would truncate /api/chat mid-answer.
+// ReadHeaderTimeout and IdleTimeout provide the slow-loris protection instead,
+// and neither interferes with streaming.
+func newServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 }
 
