@@ -106,14 +106,7 @@ func main() {
 
 	gw := core.NewGateway(db, core.NewProxy(target, db), core.NewBacktestProxy(backtestTarget))
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-	mux.HandleFunc("/api/quota/status", authMiddleware(gw.HandleQuotaStatus))
-	mux.HandleFunc("/api/", gw.HandleAPI)
-
-	srv := &http.Server{Addr: ":8080", Handler: loggingMiddleware(mux)}
+	srv := &http.Server{Addr: ":8080", Handler: loggingMiddleware(newMux(gw))}
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -133,6 +126,50 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("graceful shutdown failed", "error", err)
+	}
+}
+
+// newMux wires the gateway's routes. Split out from main so tests can exercise
+// the real routing table, including which routes require authentication.
+func newMux(gw *core.Gateway) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/api/quota/status", authMiddleware(gw.HandleQuotaStatus))
+	mux.HandleFunc("/api/", requireAuth(gw.HandleAPI))
+	return mux
+}
+
+// publicAPIPrefixes are the only /api/ paths reachable without a valid JWT.
+// Login has to stay open — it is how a token is obtained in the first place.
+var publicAPIPrefixes = []string{"/api/auth/"}
+
+func isPublicAPIPath(path string) bool {
+	for _, prefix := range publicAPIPrefixes {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// requireAuth enforces authentication in front of the gateway's own cache
+// lookup. This cannot be left to FastAPI: a cache hit is served by the gateway
+// and never reaches the backend, so the backend's auth dependency would not run
+// and cached responses would be readable by anyone.
+//
+// CORS preflight is exempt because browsers never attach credentials to an
+// OPTIONS preflight. OPTIONS is not cacheable here (the cache is GET-only), so
+// letting it through exposes no data.
+func requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	authed := authMiddleware(next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions || isPublicAPIPath(r.URL.Path) {
+			next(w, r)
+			return
+		}
+		authed(w, r)
 	}
 }
 

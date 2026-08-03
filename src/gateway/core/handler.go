@@ -16,9 +16,9 @@ import (
 // Gateway is the HTTP handler. It checks the Redis cache, enforces API quotas,
 // and proxies requests to the FastAPI backend or backtest service.
 type Gateway struct {
-	Store          *Store
-	Proxy          *httputil.ReverseProxy
-	BacktestProxy  *httputil.ReverseProxy
+	Store         *Store
+	Proxy         *httputil.ReverseProxy
+	BacktestProxy *httputil.ReverseProxy
 }
 
 // NewGateway creates a Gateway wired to the given store and proxies.
