@@ -154,6 +154,40 @@ docker compose up --build
 
 ---
 
+### Production deployment (TLS)
+
+Local runs pick up `docker-compose.override.yml`, which serves plain HTTP on
+port 80 and needs no certificates. Production ignores that override and uses the
+TLS config in `src/frontend/nginx.conf.template`, which is rendered at container
+start with the domain you supply.
+
+1. Set the domain in the root `.env` — it becomes both `server_name` and the
+   certificate path, so it must match the name on the certificate:
+
+   ```bash
+   DOMAIN=ezychart.example.com
+   ```
+
+2. Issue a certificate for that name on the host. The compose file mounts
+   `/etc/letsencrypt` read-only into the `frontend` container, and nginx reads
+   `/etc/letsencrypt/live/$DOMAIN/{fullchain,privkey}.pem`:
+
+   ```bash
+   sudo certbot certonly --standalone -d ezychart.example.com
+   ```
+
+3. Start without the dev override:
+
+   ```bash
+   docker compose -f docker-compose.yml up --build -d
+   ```
+
+Port 80 redirects to HTTPS. If `DOMAIN` is unset it falls back to `localhost`,
+and nginx will fail to start with a certificate-not-found error — that is the
+expected signal you missed step 1.
+
+---
+
 ### Local development (without Docker)
 
 Run Redis first, then start each service in its own terminal.

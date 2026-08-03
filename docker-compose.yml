@@ -89,6 +89,15 @@ services:
 
   frontend:
     build: ./src/frontend
+    environment:
+      # Rendered into nginx.conf.template at container start: server_name and
+      # the Let's Encrypt certificate paths. Set DOMAIN in the root .env for
+      # production; the localhost default only suits the dev override, which
+      # supplies its own non-TLS config.
+      - DOMAIN=${DOMAIN:-localhost}
+      # Restrict envsubst to DOMAIN so nginx's runtime variables ($host, $uri,
+      # $remote_addr, ...) are not substituted away.
+      - NGINX_ENVSUBST_FILTER=^DOMAIN$$
     ports:
       - "80:80"
       - "443:443"
