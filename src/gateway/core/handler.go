@@ -56,45 +56,28 @@ func (g *Gateway) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// --- Front door quota check (app-side limit, below the real API limit) ---
-	if rule.API != "" {
-		if q, ok := Quotas[rule.API]; ok && q.FrontDoorLimit > 0 {
-			used, err := g.Store.CheckFrontDoorQuota(ctx, rule.API, q.Window)
-			if err != nil {
-				slog.Warn("front door quota check error", "api", rule.API, "error", err)
-			} else if used >= q.FrontDoorLimit {
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Retry-After", fmt.Sprintf("%d", int(q.Window.Seconds())))
-				w.WriteHeader(http.StatusTooManyRequests)
-				json.NewEncoder(w).Encode(map[string]any{
-					"error":  "front door quota exhausted",
-					"api":    rule.API,
-					"used":   used,
-					"limit":  q.FrontDoorLimit,
-					"window": q.Window.String(),
-				})
-				return
-			}
-		}
-	}
-
-	// --- Real API quota check (hard ceiling imposed by the provider) ---
+	// --- Quota reservation ---
+	//
+	// The slot is claimed before the upstream call rather than counted after a
+	// successful one. Checking and consuming in a single atomic step is what
+	// makes the limit hold under concurrency; counting afterwards let every
+	// in-flight request read the same pre-increment total and proceed.
+	//
+	// The trade-off is that a request which fails upstream still consumes its
+	// reservation. That errs towards under-using the provider's quota, which is
+	// the safe direction — the reservation is given back only when the upstream
+	// was demonstrably never reached (see NewProxy's ErrorHandler).
 	if rule.API != "" {
 		if q, ok := Quotas[rule.API]; ok {
-			used, err := g.Store.CheckQuota(ctx, rule.API, q.Window)
-			if err != nil {
-				slog.Warn("quota check error", "api", rule.API, "error", err)
-			} else if used >= q.Limit {
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Retry-After", fmt.Sprintf("%d", int(q.Window.Seconds())))
-				w.WriteHeader(http.StatusTooManyRequests)
-				json.NewEncoder(w).Encode(map[string]any{
-					"error":  "quota exhausted",
-					"api":    rule.API,
-					"used":   used,
-					"limit":  q.Limit,
-					"window": q.Window.String(),
-				})
+			decision, err := g.Store.ReserveQuota(ctx, rule.API, q)
+			switch {
+			case err != nil:
+				// Fail open: Redis being unavailable should degrade quota
+				// accounting, not take the whole API down.
+				slog.Warn("quota reservation failed — allowing request",
+					"api", rule.API, "error", err)
+			case !decision.Allowed:
+				writeQuotaExhausted(w, rule.API, q, decision)
 				return
 			}
 		}
@@ -104,6 +87,26 @@ func (g *Gateway) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	// can access it when deciding what to cache and which quota to increment.
 	r = r.WithContext(withRouteRule(ctx, rule))
 	g.Proxy.ServeHTTP(w, r)
+}
+
+// writeQuotaExhausted renders the 429 for a rejected reservation, reporting
+// whichever ceiling was actually hit.
+func writeQuotaExhausted(w http.ResponseWriter, api string, q ApiQuota, d QuotaDecision) {
+	message, used, limit := "quota exhausted", d.RealUsed, q.Limit
+	if d.DeniedBy == "frontdoor" {
+		message, used, limit = "front door quota exhausted", d.FrontDoorUsed, q.FrontDoorLimit
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", fmt.Sprintf("%d", int(q.Window.Seconds())))
+	w.WriteHeader(http.StatusTooManyRequests)
+	json.NewEncoder(w).Encode(map[string]any{
+		"error":  message,
+		"api":    api,
+		"used":   used,
+		"limit":  limit,
+		"window": q.Window.String(),
+	})
 }
 
 // HandleQuotaStatus serves GET /api/quota/status directly from Redis data.
@@ -142,19 +145,9 @@ func NewProxy(target *url.URL, db *Store) *httputil.ReverseProxy {
 			return nil
 		}
 
-		// Increment both quota counters for the external API this route uses.
-		if rule.API != "" {
-			if q, ok := Quotas[rule.API]; ok {
-				if _, err := db.IncrQuota(ctx, rule.API, q.Window); err != nil {
-					slog.Warn("quota increment error", "api", rule.API, "error", err)
-				}
-				if q.FrontDoorLimit > 0 {
-					if _, err := db.IncrFrontDoorQuota(ctx, rule.API, q.Window); err != nil {
-						slog.Warn("front door quota increment error", "api", rule.API, "error", err)
-					}
-				}
-			}
-		}
+		// Quota is not incremented here: the slot was already reserved in
+		// HandleAPI before the request was proxied. Counting again would
+		// double-charge every successful call.
 
 		// Cache the response body for eligible GET requests.
 		if rule.CacheTTL > 0 && resp.Request.Method == http.MethodGet {
@@ -176,6 +169,18 @@ func NewProxy(target *url.URL, db *Store) *httputil.ReverseProxy {
 
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		slog.Error("proxy error", "path", r.URL.Path, "error", err)
+
+		// The backend was never reached, so the external API was not called and
+		// the reservation made in HandleAPI was never spent. Give it back —
+		// otherwise an outage would silently burn through the day's quota.
+		if rule, ok := routeRuleFromCtx(r.Context()); ok && rule.API != "" {
+			if q, ok := Quotas[rule.API]; ok {
+				if relErr := db.ReleaseQuota(r.Context(), rule.API, q.Window); relErr != nil {
+					slog.Warn("quota release failed", "api", rule.API, "error", relErr)
+				}
+			}
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)
 		json.NewEncoder(w).Encode(map[string]string{"error": "upstream unavailable"})

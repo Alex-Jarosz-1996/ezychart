@@ -3,8 +3,11 @@ package core_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"sync"
 	"testing"
 	"time"
 
@@ -216,7 +219,9 @@ func TestHandleAPI_FrontDoorBlocksBeforeRealQuota(t *testing.T) {
 	}
 }
 
-func TestHandleAPI_BothQuotasIncrementedOnSuccess(t *testing.T) {
+// Both counters are consumed when the slot is reserved, up front — not after
+// the upstream responds.
+func TestHandleAPI_BothQuotasReservedOnRequest(t *testing.T) {
 	gw, _ := newTestGateway(t)
 	ctx := context.Background()
 
@@ -258,5 +263,151 @@ func TestHandleAPI_CacheBypassesFrontDoorQuota(t *testing.T) {
 	}
 	if w.Header().Get("X-Cache") != "HIT" {
 		t.Error("expected X-Cache: HIT")
+	}
+}
+
+// Concurrent requests must not be able to overshoot the quota. The limit is
+// only meaningful if checking and consuming it happen as one atomic step —
+// otherwise every in-flight request reads the same pre-increment count, they
+// all decide there is headroom, and the provider's real ceiling is blown.
+func TestHandleAPI_ConcurrentRequestsDoNotOvershootQuota(t *testing.T) {
+	gw, _ := newTestGateway(t)
+	ctx := context.Background()
+
+	// "massive" has the smallest limits (front door 4, real 5), keeping the
+	// test fast and the arithmetic obvious.
+	const api = "massive"
+	q := core.Quotas[api]
+
+	const concurrent = 50
+	var wg sync.WaitGroup
+	codes := make([]int, concurrent)
+	cached := make([]string, concurrent)
+
+	// Each goroutine requests a distinct symbol so no response can be served
+	// from cache — a cache hit legitimately bypasses the quota, and counting
+	// those would hide whether the reservation itself is holding.
+	start := make(chan struct{})
+	for i := 0; i < concurrent; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			path := fmt.Sprintf("/api/options/SYM%d", idx)
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			w := httptest.NewRecorder()
+			<-start // release all goroutines at once to maximise contention
+			gw.HandleAPI(w, req)
+			codes[idx] = w.Code
+			cached[idx] = w.Header().Get("X-Cache")
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	allowed := 0
+	for i, c := range codes {
+		if c == http.StatusOK && cached[i] != "HIT" {
+			allowed++
+		}
+	}
+
+	if int64(allowed) > q.FrontDoorLimit {
+		t.Errorf("%d requests were allowed through, front door limit is %d — quota check is not atomic",
+			allowed, q.FrontDoorLimit)
+	}
+
+	used, _ := gw.Store.CheckQuota(ctx, api, q.Window)
+	if used > q.Limit {
+		t.Errorf("quota counter reached %d, provider ceiling is %d — the real API limit was exceeded",
+			used, q.Limit)
+	}
+}
+
+// A reservation must be handed back when the backend cannot be reached: the
+// external API was demonstrably never called, so nothing was actually spent.
+// Without this, a backend outage would silently burn the day's allowance.
+func TestHandleAPI_ReservationReleasedWhenUpstreamUnreachable(t *testing.T) {
+	s, _ := newTestStore(t)
+
+	// A server that is closed before use gives a guaranteed connection failure.
+	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	target, err := url.Parse(dead.URL)
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+	dead.Close()
+
+	gw := core.NewGateway(s, core.NewProxy(target, s), core.NewBacktestProxy(target))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/options/AAPL", nil)
+	w := httptest.NewRecorder()
+	gw.HandleAPI(w, req)
+
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status=%d, want 502", w.Code)
+	}
+
+	ctx := context.Background()
+	q := core.Quotas["massive"]
+
+	if used, _ := s.CheckQuota(ctx, "massive", q.Window); used != 0 {
+		t.Errorf("real quota=%d, want 0 — reservation was not released", used)
+	}
+	if fd, _ := s.CheckFrontDoorQuota(ctx, "massive", q.Window); fd != 0 {
+		t.Errorf("front door quota=%d, want 0 — reservation was not released", fd)
+	}
+}
+
+// When the backend answers with an error we cannot tell whether it already
+// called the external API, so the reservation stands. Over-counting keeps us
+// under the provider's ceiling, which is the safe way to be wrong.
+func TestHandleAPI_ReservationKeptWhenUpstreamReturnsError(t *testing.T) {
+	s, _ := newTestStore(t)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"detail":"upstream failed"}`, http.StatusInternalServerError)
+	}))
+	t.Cleanup(upstream.Close)
+
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+	gw := core.NewGateway(s, core.NewProxy(target, s), core.NewBacktestProxy(target))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/options/AAPL", nil)
+	w := httptest.NewRecorder()
+	gw.HandleAPI(w, req)
+
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d, want 500", w.Code)
+	}
+
+	ctx := context.Background()
+	q := core.Quotas["massive"]
+
+	if used, _ := s.CheckQuota(ctx, "massive", q.Window); used != 1 {
+		t.Errorf("real quota=%d, want 1 — a failed upstream call still consumes its reservation", used)
+	}
+}
+
+// Releasing must never drive a counter below zero, or a burst of upstream
+// failures after a window rollover would hand back quota that was never taken.
+func TestReleaseQuotaDoesNotGoNegative(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	q := core.Quotas["massive"]
+
+	for i := 0; i < 3; i++ {
+		if err := s.ReleaseQuota(ctx, "massive", q.Window); err != nil {
+			t.Fatalf("release: %v", err)
+		}
+	}
+
+	if used, _ := s.CheckQuota(ctx, "massive", q.Window); used != 0 {
+		t.Errorf("real quota=%d, want 0", used)
+	}
+	if fd, _ := s.CheckFrontDoorQuota(ctx, "massive", q.Window); fd != 0 {
+		t.Errorf("front door quota=%d, want 0", fd)
 	}
 }

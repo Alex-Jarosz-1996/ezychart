@@ -127,6 +127,118 @@ func (s *Store) IncrFrontDoorQuota(ctx context.Context, api string, window time.
 	return s.incrQuotaByKey(ctx, FrontDoorQuotaKey(api, window), window)
 }
 
+// --- Atomic reservation ---
+
+// QuotaDecision is the outcome of a reservation attempt.
+type QuotaDecision struct {
+	Allowed       bool
+	FrontDoorUsed int64
+	RealUsed      int64
+	// DeniedBy is "frontdoor" or "real" when Allowed is false, otherwise "".
+	DeniedBy string
+}
+
+// reserveQuotaScript checks both limits and, only if there is headroom,
+// consumes one unit from each counter.
+//
+// Redis executes Lua single-threaded, so nothing can interleave between the
+// read and the increment. That indivisibility is the whole point: checking and
+// consuming as two separate round trips lets every concurrent request read the
+// same pre-increment count, conclude there is room, and collectively blow
+// through the provider's ceiling.
+//
+//	KEYS[1] front door counter   KEYS[2] real counter
+//	ARGV[1] front door limit     ARGV[2] real limit     ARGV[3] ttl seconds
+//
+// Returns {allowed, frontDoorUsed, realUsed, deniedBy} where deniedBy is
+// 0 (not denied), 1 (front door) or 2 (real limit).
+var reserveQuotaScript = redis.NewScript(`
+local fdLimit   = tonumber(ARGV[1])
+local realLimit = tonumber(ARGV[2])
+local ttl       = tonumber(ARGV[3])
+
+local fd   = tonumber(redis.call('GET', KEYS[1]) or '0')
+local real = tonumber(redis.call('GET', KEYS[2]) or '0')
+
+if fdLimit > 0 and fd >= fdLimit then
+  return {0, fd, real, 1}
+end
+if real >= realLimit then
+  return {0, fd, real, 2}
+end
+
+fd = redis.call('INCR', KEYS[1])
+if fd == 1 then redis.call('EXPIRE', KEYS[1], ttl) end
+
+real = redis.call('INCR', KEYS[2])
+if real == 1 then redis.call('EXPIRE', KEYS[2], ttl) end
+
+return {1, fd, real, 0}
+`)
+
+// releaseQuotaScript gives back a reservation, refusing to drive a counter
+// negative if its window rolled over in the meantime.
+var releaseQuotaScript = redis.NewScript(`
+for i = 1, #KEYS do
+  local v = tonumber(redis.call('GET', KEYS[i]) or '0')
+  if v > 0 then redis.call('DECR', KEYS[i]) end
+end
+return 1
+`)
+
+// quotaTTL matches the buffer used by incrQuotaByKey so a counter cannot expire
+// mid-window through clock skew.
+func quotaTTL(window time.Duration) int64 {
+	ttl := int64((window + window/10).Seconds())
+	if ttl < 1 {
+		ttl = 1
+	}
+	return ttl
+}
+
+// ReserveQuota atomically verifies both limits and consumes one unit from each
+// counter when the request is allowed to proceed.
+func (s *Store) ReserveQuota(ctx context.Context, api string, q ApiQuota) (QuotaDecision, error) {
+	keys := []string{
+		FrontDoorQuotaKey(api, q.Window),
+		QuotaKey(api, q.Window),
+	}
+
+	res, err := reserveQuotaScript.Run(ctx, s.rdb, keys,
+		q.FrontDoorLimit, q.Limit, quotaTTL(q.Window)).Int64Slice()
+	if err != nil {
+		return QuotaDecision{}, err
+	}
+	if len(res) != 4 {
+		return QuotaDecision{}, fmt.Errorf("quota script returned %d values, want 4", len(res))
+	}
+
+	d := QuotaDecision{
+		Allowed:       res[0] == 1,
+		FrontDoorUsed: res[1],
+		RealUsed:      res[2],
+	}
+	switch res[3] {
+	case 1:
+		d.DeniedBy = "frontdoor"
+	case 2:
+		d.DeniedBy = "real"
+	}
+	return d, nil
+}
+
+// ReleaseQuota returns a reservation that was never spent — used when the
+// upstream could not be reached at all, so the external API was definitely not
+// called. Best effort: a leaked reservation only makes the gateway more
+// conservative, which is the safe direction to fail.
+func (s *Store) ReleaseQuota(ctx context.Context, api string, window time.Duration) error {
+	keys := []string{
+		FrontDoorQuotaKey(api, window),
+		QuotaKey(api, window),
+	}
+	return releaseQuotaScript.Run(ctx, s.rdb, keys).Err()
+}
+
 // --- Status ---
 
 // AllQuotaStatus returns usage for every tracked API including both front door
