@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // Gateway is the HTTP handler. It checks the Redis cache, enforces API quotas,
@@ -117,10 +118,39 @@ func (g *Gateway) HandleQuotaStatus(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(status)
 }
 
+// responseHeaderTimeout bounds how long the gateway waits for an upstream to
+// begin replying. http.DefaultTransport leaves this at zero — unbounded — so a
+// backend that accepted the connection and then stopped responding would hold
+// the request open indefinitely, and the server-side timeouts do not help
+// because the gateway is the client here.
+//
+// 25s sits above the slowest legitimate call (chart services use a 10s httpx
+// timeout, the finnhub retry adds a second) and below nginx's 30s
+// proxy_read_timeout, so the gateway reports a logged 502 rather than letting
+// nginx return an opaque 504.
+//
+// Streaming is unaffected: this bounds time-to-response-headers only, and
+// FastAPI's StreamingResponse emits headers before consuming the generator, so
+// /api/chat still streams for as long as it needs.
+const responseHeaderTimeout = 25 * time.Second
+
+// newProxyTransport clones the standard transport — keeping its dial, TLS and
+// idle-connection defaults — and adds the missing response-header bound.
+func newProxyTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = responseHeaderTimeout
+	// The default of 2 is sized for a general-purpose client; this transport
+	// talks to exactly one upstream, so a larger pool avoids needless
+	// reconnects under concurrent load.
+	t.MaxIdleConnsPerHost = 32
+	return t
+}
+
 // NewBacktestProxy builds a simple reverse proxy to the backtest service with
 // no caching or quota tracking.
 func NewBacktestProxy(target *url.URL) *httputil.ReverseProxy {
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = newProxyTransport()
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		slog.Error("backtest proxy error", "path", r.URL.Path, "error", err)
 		w.Header().Set("Content-Type", "application/json")
@@ -135,6 +165,7 @@ func NewBacktestProxy(target *url.URL) *httputil.ReverseProxy {
 // cannot be reached at all.
 func NewProxy(target *url.URL, db *Store) *httputil.ReverseProxy {
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = newProxyTransport()
 
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		if resp.StatusCode != http.StatusOK {

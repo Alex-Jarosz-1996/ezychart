@@ -41,6 +41,10 @@ services:
     expose:
       - "8090"
     env_file: ./src/backend/.env
+    environment:
+      # Per-IP rate limiting is kept in Redis so the budget survives restarts
+      # and is shared if this service is ever scaled past one replica.
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379
     networks:
       - backend_net
     depends_on:

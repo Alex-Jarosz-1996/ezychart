@@ -9,19 +9,15 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"backtest/strategies"
 
 	"github.com/golang-jwt/jwt/v5"
-)
-
-const (
-	backtestRateLimit  = 10
-	backtestRateWindow = time.Minute
+	"github.com/redis/go-redis/v9"
 )
 
 // Server timeouts. This service does not stream, so every phase of a request
@@ -48,39 +44,16 @@ func newServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
-type ipWindow struct {
-	count     int
-	windowEnd time.Time
-}
-
-var (
-	rateMu  sync.Mutex
-	rateMap = make(map[string]*ipWindow)
-)
-
 var jwtSecret []byte
 
-func allowRequest(ip string) bool {
-	rateMu.Lock()
-	defer rateMu.Unlock()
-	now := time.Now()
-	w, ok := rateMap[ip]
-	if !ok || now.After(w.windowEnd) {
-		rateMap[ip] = &ipWindow{count: 1, windowEnd: now.Add(backtestRateWindow)}
-		return true
-	}
-	if w.count >= backtestRateLimit {
-		return false
-	}
-	w.count++
-	return true
-}
+func rateLimitMiddleware(limiter *RateLimiter, next http.HandlerFunc) http.HandlerFunc {
+	retryAfter := strconv.Itoa(int(backtestRateWindow.Seconds()))
+	message := fmt.Sprintf("rate limit exceeded (%d per %s)", backtestRateLimit, backtestRateWindow)
 
-func rateLimitMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !allowRequest(clientIP(r)) {
-			w.Header().Set("Retry-After", "60")
-			jsonError(w, "rate limit exceeded (10/minute)", http.StatusTooManyRequests)
+		if !limiter.Allow(r.Context(), clientIP(r)) {
+			w.Header().Set("Retry-After", retryAfter)
+			jsonError(w, message, http.StatusTooManyRequests)
 			return
 		}
 		next(w, r)
@@ -104,19 +77,6 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-func cleanupRateLimiter() {
-	for range time.Tick(5 * time.Minute) {
-		rateMu.Lock()
-		now := time.Now()
-		for ip, w := range rateMap {
-			if now.After(w.windowEnd) {
-				delete(rateMap, ip)
-			}
-		}
-		rateMu.Unlock()
-	}
-}
-
 func main() {
 	secret := os.Getenv("JWT_SECRET")
 	if secret == "" {
@@ -124,13 +84,31 @@ func main() {
 	}
 	jwtSecret = []byte(secret)
 
-	go cleanupRateLimiter()
+	// Rate limiting lives in Redis so the budget is shared across restarts and
+	// replicas. Refusing to start without it mirrors the gateway: running with
+	// a silently disabled limiter is worse than not starting.
+	redisURL := getenv("REDIS_URL", "localhost:6379")
+	opt, err := redis.ParseURL(redisURL)
+	if err != nil {
+		// Not a redis:// URL — treat it as a plain host:port.
+		opt = &redis.Options{Addr: redisURL}
+	}
+	rdb := redis.NewClient(opt)
+
+	pingCtx, cancelPing := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelPing()
+	if err := rdb.Ping(pingCtx).Err(); err != nil {
+		log.Fatalf("cannot connect to Redis at %s: %v", redisURL, err)
+	}
+	log.Printf("connected to Redis at %s", redisURL)
+
+	limiter := NewRateLimiter(rdb, backtestRateLimit, backtestRateWindow)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("/api/backtest/run", rateLimitMiddleware(authMiddleware(handleRun)))
+	mux.HandleFunc("/api/backtest/run", rateLimitMiddleware(limiter, authMiddleware(handleRun)))
 
 	port := getenv("PORT", "8090")
 	srv := newServer(":"+port, mux)

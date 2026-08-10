@@ -238,10 +238,12 @@ fuser -k 8080/tcp
 
 ```bash
 cd src/backtest
-JWT_SECRET=<same_value_as_backend_env> go run .
+JWT_SECRET=<same_value_as_backend_env> REDIS_URL=localhost:6379 go run .
 ```
 
-Listens on `:8090`.
+Listens on `:8090`. Redis is required — per-IP rate limiting is stored there so
+the budget survives restarts and is shared across replicas. The service exits at
+startup if it cannot connect.
 
 #### Frontend
 

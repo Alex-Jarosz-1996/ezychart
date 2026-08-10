@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"sync"
 	"testing"
@@ -409,5 +411,95 @@ func TestReleaseQuotaDoesNotGoNegative(t *testing.T) {
 	}
 	if fd, _ := s.CheckFrontDoorQuota(ctx, "massive", q.Window); fd != 0 {
 		t.Errorf("front door quota=%d, want 0", fd)
+	}
+}
+
+// --- Outbound (transport) timeouts ---
+
+// http.DefaultTransport leaves ResponseHeaderTimeout at zero. Both proxies must
+// override it, or an upstream that accepts a connection and then goes quiet
+// pins the request open for as long as the client will wait.
+func TestProxyTransportsBoundResponseHeaders(t *testing.T) {
+	target, err := url.Parse("http://127.0.0.1:1")
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+	s, _ := newTestStore(t)
+
+	for name, proxy := range map[string]*httputil.ReverseProxy{
+		"api":      core.NewProxy(target, s),
+		"backtest": core.NewBacktestProxy(target),
+	} {
+		transport, ok := proxy.Transport.(*http.Transport)
+		if !ok {
+			t.Errorf("%s proxy: Transport is %T, want *http.Transport", name, proxy.Transport)
+			continue
+		}
+		if transport.ResponseHeaderTimeout == 0 {
+			t.Errorf("%s proxy: ResponseHeaderTimeout is unset — a hung upstream would never time out", name)
+		}
+		// Cloned from DefaultTransport, so the dial and TLS bounds must survive.
+		if transport.TLSHandshakeTimeout == 0 {
+			t.Errorf("%s proxy: TLSHandshakeTimeout lost when cloning DefaultTransport", name)
+		}
+	}
+}
+
+// An upstream that accepts the connection and never writes a response must
+// produce a 502, not hang. The timeout is shortened here to keep the test fast;
+// the production value is asserted above.
+func TestProxyReturns502WhenUpstreamNeverResponds(t *testing.T) {
+	// Accept connections but never reply.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			// Hold the connection open, writing nothing.
+			go func(c net.Conn) {
+				<-done
+				c.Close()
+			}(conn)
+		}
+	}()
+
+	target, err := url.Parse("http://" + ln.Addr().String())
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+	s, _ := newTestStore(t)
+	proxy := core.NewProxy(target, s)
+	proxy.Transport.(*http.Transport).ResponseHeaderTimeout = 300 * time.Millisecond
+
+	gw := core.NewGateway(s, proxy, core.NewBacktestProxy(target))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/options/AAPL", nil)
+	w := httptest.NewRecorder()
+
+	start := time.Now()
+	gw.HandleAPI(w, req)
+	elapsed := time.Since(start)
+
+	if w.Code != http.StatusBadGateway {
+		t.Errorf("status=%d, want 502", w.Code)
+	}
+	if elapsed > 5*time.Second {
+		t.Errorf("took %v — the request was not bounded by ResponseHeaderTimeout", elapsed)
+	}
+
+	// A hung upstream never called the external API, so the reservation must
+	// have been handed back (same contract as an unreachable backend).
+	q := core.Quotas["massive"]
+	if used, _ := s.CheckQuota(context.Background(), "massive", q.Window); used != 0 {
+		t.Errorf("real quota=%d, want 0 — reservation not released after upstream timeout", used)
 	}
 }

@@ -2,17 +2,21 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
 	"backtest/strategies"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/redis/go-redis/v9"
 )
 
 func init() {
@@ -58,43 +62,150 @@ func linearPrices(n int) []PricePoint {
 	return pp
 }
 
-// --- allowRequest ---
+// --- rate limiter ---
 
-func TestAllowRequest_NewIP(t *testing.T) {
-	rateMu.Lock()
-	rateMap = make(map[string]*ipWindow)
-	rateMu.Unlock()
+// newTestLimiter returns a limiter backed by an in-process Redis, plus the
+// server handle so tests can advance its clock.
+func newTestLimiter(t *testing.T) (*RateLimiter, *miniredis.Miniredis) {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	return NewRateLimiter(rdb, backtestRateLimit, backtestRateWindow), mr
+}
 
-	if !allowRequest("1.2.3.4") {
+func TestAllow_FirstRequest(t *testing.T) {
+	l, _ := newTestLimiter(t)
+
+	if !l.Allow(context.Background(), "1.2.3.4") {
 		t.Fatal("expected first request to be allowed")
 	}
 }
 
-func TestAllowRequest_Exhausted(t *testing.T) {
-	rateMu.Lock()
-	rateMap = make(map[string]*ipWindow)
-	rateMu.Unlock()
-
+func TestAllow_Exhausted(t *testing.T) {
+	l, _ := newTestLimiter(t)
+	ctx := context.Background()
 	ip := "2.3.4.5"
+
 	for i := range backtestRateLimit {
-		if !allowRequest(ip) {
+		if !l.Allow(ctx, ip) {
 			t.Fatalf("request %d should be allowed", i+1)
 		}
 	}
-	if allowRequest(ip) {
-		t.Fatal("expected request after limit to be denied")
+	if l.Allow(ctx, ip) {
+		t.Fatal("expected request past the limit to be denied")
 	}
 }
 
-func TestAllowRequest_WindowReset(t *testing.T) {
-	rateMu.Lock()
-	rateMap = map[string]*ipWindow{
-		"3.4.5.6": {count: backtestRateLimit, windowEnd: time.Now().Add(-time.Minute)},
-	}
-	rateMu.Unlock()
+func TestAllow_LimitIsPerIP(t *testing.T) {
+	l, _ := newTestLimiter(t)
+	ctx := context.Background()
 
-	if !allowRequest("3.4.5.6") {
-		t.Fatal("expected request after window expiry to be allowed")
+	for range backtestRateLimit {
+		l.Allow(ctx, "4.4.4.4")
+	}
+	if !l.Allow(ctx, "5.5.5.5") {
+		t.Fatal("a different IP must have its own budget")
+	}
+}
+
+func TestAllow_WindowReset(t *testing.T) {
+	l, mr := newTestLimiter(t)
+	ctx := context.Background()
+	ip := "3.4.5.6"
+
+	for range backtestRateLimit {
+		l.Allow(ctx, ip)
+	}
+	if l.Allow(ctx, ip) {
+		t.Fatal("expected the limit to be reached")
+	}
+
+	// Expire the counter the way Redis would at the end of the window.
+	mr.FastForward(backtestRateWindow + time.Second)
+
+	if !l.Allow(ctx, ip) {
+		t.Fatal("expected requests to be allowed again after the window expired")
+	}
+}
+
+// The reason this moved off a process-local map: two instances of the service
+// must draw down one shared budget, not one each. Against the old map this
+// would have allowed 2x the limit.
+func TestAllow_BudgetIsSharedAcrossInstances(t *testing.T) {
+	mr := miniredis.RunT(t)
+	ctx := context.Background()
+	ip := "6.6.6.6"
+
+	newInstance := func() *RateLimiter {
+		return NewRateLimiter(
+			redis.NewClient(&redis.Options{Addr: mr.Addr()}),
+			backtestRateLimit, backtestRateWindow,
+		)
+	}
+	a, b := newInstance(), newInstance()
+
+	// Split the budget across the two instances.
+	half := backtestRateLimit / 2
+	for range half {
+		if !a.Allow(ctx, ip) {
+			t.Fatal("instance A should still be within budget")
+		}
+	}
+	for range backtestRateLimit - half {
+		if !b.Allow(ctx, ip) {
+			t.Fatal("instance B should still be within budget")
+		}
+	}
+
+	// The budget is now spent, whichever instance is asked.
+	if a.Allow(ctx, ip) {
+		t.Error("instance A allowed a request past the shared limit")
+	}
+	if b.Allow(ctx, ip) {
+		t.Error("instance B allowed a request past the shared limit")
+	}
+}
+
+// Checking and incrementing must be one atomic step, or concurrent requests all
+// read the same pre-increment count and pass together.
+func TestAllow_ConcurrentRequestsDoNotExceedLimit(t *testing.T) {
+	l, _ := newTestLimiter(t)
+	ctx := context.Background()
+	ip := "7.7.7.7"
+
+	const concurrent = 100
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	allowed := 0
+
+	start := make(chan struct{})
+	for range concurrent {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if l.Allow(ctx, ip) {
+				mu.Lock()
+				allowed++
+				mu.Unlock()
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if allowed != backtestRateLimit {
+		t.Errorf("allowed=%d, want exactly %d — the check is not atomic", allowed, backtestRateLimit)
+	}
+}
+
+// A Redis outage must not take backtesting offline: the limiter fails open.
+func TestAllow_FailsOpenWhenRedisUnavailable(t *testing.T) {
+	l, mr := newTestLimiter(t)
+	mr.Close() // Redis is now unreachable
+
+	if !l.Allow(context.Background(), "8.8.8.8") {
+		t.Error("expected the limiter to fail open when Redis is unreachable")
 	}
 }
 

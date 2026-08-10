@@ -46,6 +46,14 @@ class _JsonFormatter(logging.Formatter):
             "process",
             "taskName",
             "message",
+            # The keys this formatter writes itself. Without them here, anything
+            # passed via extra= lands in record.__dict__ and the entry.update()
+            # below silently overwrites the real timestamp, severity or logger
+            # name. ("source" is deliberately absent: the log route sets it as a
+            # genuine extra and it must survive into the output.)
+            "ts",
+            "level",
+            "logger",
         }
     )
 
