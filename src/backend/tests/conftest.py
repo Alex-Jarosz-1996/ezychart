@@ -3,7 +3,9 @@ from datetime import datetime, timedelta, timezone
 
 # Must be set before main/finnhub_service are imported
 os.environ.setdefault("FINNHUB_API_KEY", "test_key")
-os.environ.setdefault("JWT_SECRET", "test_jwt_secret")
+# Length matters: Settings enforces a floor on both of these, so the test
+# values have to be realistic rather than token strings.
+os.environ.setdefault("JWT_SECRET", "test_jwt_secret_" + "0" * 48)
 os.environ.setdefault("APP_PASSWORD", "test_password")
 os.environ.setdefault("FMP_API_KEY", "test_fmp_key")
 os.environ.setdefault("STOCKDATA_API_KEY", "test_stockdata_key")

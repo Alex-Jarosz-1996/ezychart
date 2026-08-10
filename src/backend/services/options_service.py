@@ -1,14 +1,10 @@
 import itertools
-import os
 
-from dotenv import load_dotenv
 from massive import RESTClient
 
-load_dotenv()
+from core.settings import settings
 
-_API_KEY = os.getenv("MASSIVE_API_KEY")
-if not _API_KEY:
-    raise RuntimeError("MASSIVE_API_KEY is not set. Add it to backend/.env")
+_API_KEY = settings.massive_api_key
 
 _client = RESTClient(_API_KEY)
 _LIMIT = 50

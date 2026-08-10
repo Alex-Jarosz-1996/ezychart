@@ -1,0 +1,27 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Coverage runs on every invocation so a developer sees the same number CI does.
+# The threshold itself lives in [tool.coverage.report] below.
+addopts = "--cov --cov-report=term-missing"
+
+[tool.coverage.run]
+source = ["."]
+branch = true
+omit = [
+    "tests/*",
+    "venv/*",
+]
+
+[tool.coverage.report]
+# Ratchet, not an aspiration: set just below the current real figure so the
+# build fails when coverage regresses, without demanding new tests up front.
+# Raise it as the weak spots (ai_service, mcp_service, options_service) improve.
+fail_under = 80
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    # Startup guard: exercising it means killing the interpreter.
+    "raise SystemExit",
+]

@@ -1,13 +1,10 @@
-import os
-
 import httpx
-from dotenv import load_dotenv
 from fastapi import HTTPException
 
-load_dotenv()
+from core.settings import settings
 
-_FMP_API_KEY = os.getenv("FMP_API_KEY", "")
-_STOCKDATA_API_KEY = os.getenv("STOCKDATA_API_KEY", "")
+_FMP_API_KEY = settings.fmp_api_key
+_STOCKDATA_API_KEY = settings.stockdata_api_key
 
 _FMP_EOD_URL = "https://financialmodelingprep.com/stable/historical-price-eod/light"
 _FMP_EOD_FULL_URL = "https://financialmodelingprep.com/stable/historical-price-eod/full"

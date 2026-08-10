@@ -73,7 +73,6 @@ export default function App() {
 
   const [singleLoading, setSingleLoading] = useState(false)
   const [singleError, setSingleError] = useState(null)
-  const [currentSymbol, setCurrentSymbol] = useState(null)
   const [quote, setQuote] = useState(null)
   const [financials, setFinancials] = useState(null)
 
@@ -101,7 +100,6 @@ export default function App() {
   const handleSingleSearch = async (symbol) => {
     setSingleLoading(true)
     setSingleError(null)
-    setCurrentSymbol(symbol.toUpperCase())
     setQuote(null)
     setFinancials(null)
     try {

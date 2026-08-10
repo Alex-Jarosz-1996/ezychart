@@ -57,7 +57,7 @@ export default function BacktestChart({ priceData, results }) {
 
   const allSignals = []
 
-  Object.entries(results).forEach(([strat, result]) => {
+  Object.values(results).forEach((result) => {
     // Map each buy/sell date to its trade's profit so we can colour by outcome
     const profitMap = new Map()
     result.trades?.forEach((t) => {

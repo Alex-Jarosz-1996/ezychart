@@ -83,8 +83,9 @@ func (g *Gateway) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Attach the rule to the request context so ModifyResponse in the proxy
-	// can access it when deciding what to cache and which quota to increment.
+	// Attach the rule to the request context so the proxy hooks can reach it:
+	// ModifyResponse uses it to decide what to cache, and ErrorHandler uses it
+	// to release the reservation when the upstream turns out to be unreachable.
 	r = r.WithContext(withRouteRule(ctx, rule))
 	g.Proxy.ServeHTTP(w, r)
 }
@@ -130,7 +131,8 @@ func NewBacktestProxy(target *url.URL) *httputil.ReverseProxy {
 }
 
 // NewProxy builds a reverse proxy targeting upstream that captures successful
-// responses for caching and increments quota counters.
+// responses for caching, and returns the quota reservation when the upstream
+// cannot be reached at all.
 func NewProxy(target *url.URL, db *Store) *httputil.ReverseProxy {
 	proxy := httputil.NewSingleHostReverseProxy(target)
 

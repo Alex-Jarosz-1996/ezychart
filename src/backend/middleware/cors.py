@@ -1,12 +1,11 @@
-import os
-
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from core.settings import settings
+
 
 def register_cors(app: FastAPI) -> None:
-    raw = os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://localhost:5174")
-    origins = [o.strip() for o in raw.split(",") if o.strip()]
+    origins = settings.cors_origin_list
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,

@@ -1,17 +1,16 @@
 import asyncio
 import json
-import os
-from typing import Any
+from typing import Any, cast
 
 import redis.asyncio as aioredis
-from dotenv import load_dotenv
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
+from mcp.types import TextContent
 
-load_dotenv()
+from core.settings import settings
 
 _FMP_MCP_URL = "https://financialmodelingprep.com/mcp"
-_FMP_API_KEY = os.environ.get("FMP_API_KEY", "")
+_FMP_API_KEY = settings.fmp_api_key
 
 # TTLs in seconds per tool name
 _CACHE_TTL = {"quote": 60, "marketPerformance": 120}
@@ -19,7 +18,7 @@ _CACHE_TTL = {"quote": 60, "marketPerformance": 120}
 _client: Client | None = None
 _lock = asyncio.Lock()
 _redis: aioredis.Redis = aioredis.from_url(
-    os.environ.get("REDIS_URL", "redis://localhost:6379"),
+    settings.redis_url or "redis://localhost:6379",
     decode_responses=True,
 )
 
@@ -46,7 +45,9 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> str:
 
     cached = await _redis.get(cache_key)
     if cached:
-        return cached
+        # The client is built with decode_responses=True, so values come back as
+        # str; the stub's return type is the broader bytes | str.
+        return cast(str, cached)
 
     try:
         client = await _get_client()
@@ -55,8 +56,30 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> str:
         _client = None  # force reconnect on next call
         raise
 
-    content = result.content if hasattr(result, "content") else result
-    text = content[0].text if content else ""
+    # content blocks are a union — only TextContent carries .text. Reading it
+    # unconditionally raised AttributeError whenever a tool returned an image or
+    # an embedded resource.
+    blocks = result.content
+    first = blocks[0] if blocks else None
+    text = first.text if isinstance(first, TextContent) else ""
 
     await _redis.setex(cache_key, ttl, text)
     return text
+
+
+async def list_tools() -> list[dict[str, Any]]:
+    """Tool definitions advertised by the FMP MCP server.
+
+    routes/mcp.py has always called this, but it was never implemented — the
+    route caught the resulting AttributeError and returned 502 on every request.
+    """
+    client = await _get_client()
+    tools = await client.list_tools()
+    return [
+        {
+            "name": t.name,
+            "description": t.description,
+            "inputSchema": t.inputSchema,
+        }
+        for t in tools
+    ]

@@ -1,8 +1,8 @@
-import os
 import time
 
 import finnhub
-from dotenv import load_dotenv
+
+from core.settings import settings
 
 
 class FinnhubRateLimitError(Exception):
@@ -21,11 +21,7 @@ def _call_with_retry(fn):
     raise FinnhubRateLimitError("Finnhub rate limit exceeded")
 
 
-load_dotenv()
-
-API_KEY = os.getenv("FINNHUB_API_KEY")
-if not API_KEY:
-    raise RuntimeError("FINNHUB_API_KEY is not set. Add it to backend/.env")
+API_KEY = settings.finnhub_api_key
 
 _client = finnhub.Client(api_key=API_KEY)
 

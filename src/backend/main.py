@@ -80,9 +80,13 @@ _access = logging.getLogger("access")
 _NO_LOG_PATHS = {"/health"}
 
 
-async def _rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+async def _rate_limit_handler(request: Request, exc: Exception) -> JSONResponse:
+    # Starlette types exception handlers as taking Exception, so narrowing the
+    # annotation to RateLimitExceeded makes add_exception_handler reject it.
+    # It is only ever registered for RateLimitExceeded, which carries .detail.
+    detail = getattr(exc, "detail", "too many requests")
     response = JSONResponse(
-        {"detail": f"Rate limit exceeded: {exc.detail}"}, status_code=429
+        {"detail": f"Rate limit exceeded: {detail}"}, status_code=429
     )
     response.headers["Retry-After"] = "60"
     return response

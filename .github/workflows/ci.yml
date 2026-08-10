@@ -24,6 +24,9 @@ jobs:
       - run: npm audit --audit-level=high
         working-directory: src/frontend
 
+      - run: npm run lint
+        working-directory: src/frontend
+
       - run: npm test
         working-directory: src/frontend
 

@@ -13,25 +13,32 @@ repos:
       - id: ruff-format
         files: ^src/backend/
 
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.15.0
-    hooks:
-      - id: mypy
-        files: ^src/backend/
-        args: [--config-file=src/backend/mypy.ini]
-        additional_dependencies:
-          - pydantic==2.11.3
-          - cachetools==5.5.2
-          - types-cachetools
-          - fastapi==0.115.12
-
   - repo: local
     hooks:
+      # Runs against the project venv rather than an isolated environment with
+      # hand-maintained pins. Those pins drifted from requirements.txt, and
+      # because the isolated env lacked fastmcp and slowapi, ignore_missing_imports
+      # turned them into Any — so the hook passed while CI failed on the same code.
+      # Using the real venv means this gives the same answer CI does.
+      - id: mypy-backend
+        name: mypy (backend)
+        entry: bash -c 'cd src/backend && ./venv/bin/python -m mypy .'
+        language: system
+        files: ^src/backend/
+        pass_filenames: false
+
       - id: pytest-backend
         name: pytest (backend)
         entry: bash -c 'cd src/backend && ./venv/bin/python -m pytest -q'
         language: system
         files: ^src/backend/
+        pass_filenames: false
+
+      - id: eslint-frontend
+        name: eslint (frontend)
+        entry: bash -c 'cd src/frontend && npm run lint --silent'
+        language: system
+        files: ^src/frontend/.*\.(js|jsx)$
         pass_filenames: false
 
       - id: vitest-frontend

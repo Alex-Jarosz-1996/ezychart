@@ -12,7 +12,28 @@ export default defineConfig({
     environment: 'happy-dom',
     setupFiles: './src/test/setup.js',
     coverage: {
+      provider: 'v8',
       reporter: ['text', 'lcov'],
+      // Without an explicit include, only files a test imports are measured —
+      // a component with no test at all simply vanishes from the report and
+      // the percentage flatters itself. Listing the sources makes untested
+      // files count as 0.
+      include: ['src/**/*.{js,jsx}'],
+      exclude: [
+        'src/test/**',
+        // Bootstrap: three lines of createRoot with nothing to assert.
+        'src/main.jsx',
+      ],
+      // Ratchet, not an aspiration: each sits just under the current figure, so
+      // the build fails on a regression without demanding new tests up front.
+      // Raise them as the untested areas (App, Backtest/*, Research, api.js)
+      // gain cover.
+      thresholds: {
+        statements: 53,
+        branches: 50,
+        functions: 46,
+        lines: 53,
+      },
     },
   },
 })

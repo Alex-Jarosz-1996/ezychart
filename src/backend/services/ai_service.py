@@ -1,14 +1,11 @@
 import asyncio
 import json
-import os
 from collections.abc import AsyncGenerator
 
 import httpx
-from dotenv import load_dotenv
 
+from core.settings import settings
 from services import mcp_service
-
-load_dotenv()
 
 _SYSTEM_PROMPT = (
     "You are a concise financial research assistant. "
@@ -17,8 +14,8 @@ _SYSTEM_PROMPT = (
     "Always cite the data you retrieve. Keep answers focused and brief."
 )
 
-_OR_API_KEY = os.environ.get("OPENROUTER_API_KEY")
-_OR_MODEL = os.environ.get("OPENROUTER_MODEL")
+_OR_API_KEY = settings.openrouter_api_key
+_OR_MODEL = settings.openrouter_model
 _OR_URL = "https://openrouter.ai/api/v1/chat/completions"
 _OR_TOOLS = [
     {

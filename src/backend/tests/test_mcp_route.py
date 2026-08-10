@@ -10,11 +10,33 @@ def test_get_tools_requires_auth(client: TestClient):
     assert response.status_code in (401, 403)
 
 
-def test_get_tools_returns_502_when_service_unavailable(
-    client: TestClient, auth_headers
-):
-    # mcp_service.list_tools does not exist; the route catches AttributeError → 502
+def test_get_tools_returns_tool_definitions(client: TestClient, auth_headers, mocker):
+    tools = [
+        {"name": "quote", "description": "Get a stock quote", "inputSchema": {}},
+        {"name": "marketPerformance", "description": "Movers", "inputSchema": {}},
+    ]
+    mock = AsyncMock(return_value=tools)
+    mocker.patch("services.mcp_service.list_tools", mock)
+
     response = client.get("/api/mcp/tools", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json() == tools
+    mock.assert_awaited_once()
+
+
+def test_get_tools_returns_502_when_service_unavailable(
+    client: TestClient, auth_headers, mocker
+):
+    # Mocked rather than left to fail on its own: without this the route reaches
+    # out to the real FMP MCP server, making the suite slow and network-dependent.
+    mocker.patch(
+        "services.mcp_service.list_tools",
+        AsyncMock(side_effect=Exception("MCP unreachable")),
+    )
+
+    response = client.get("/api/mcp/tools", headers=auth_headers)
+
     assert response.status_code == 502
     assert "FMP MCP" in response.json()["detail"]
 
