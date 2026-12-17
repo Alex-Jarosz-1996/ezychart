@@ -1,24 +1,21 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from core.dependencies import get_current_user
 from core.limiter import limiter
+from core.params import Symbol
 from models.quote import QuoteResponse
 from services import finnhub_service
 from services.finnhub_service import FinnhubRateLimitError
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", dependencies=[Depends(get_current_user)])
 
 
 @router.get("/quote/{symbol}", response_model=QuoteResponse)
 @limiter.limit("30/minute")
-def get_quote(
-    request: Request,
-    symbol: str = Path(..., pattern=r"^[A-Za-z.]{1,10}$"),
-    _=Depends(get_current_user),
-):
+def get_quote(request: Request, symbol: Symbol):
     try:
         data = finnhub_service.get_quote(symbol)
     except FinnhubRateLimitError:

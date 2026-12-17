@@ -34,38 +34,7 @@ func MACD(closes []float64, fast, slow, signal int) []Trade {
 		return []Trade{}
 	}
 
-	fastEMA := EMA(closes, fast)
-	slowEMA := EMA(closes, slow)
-
-	macdLine := make([]float64, len(closes))
-	for i := slow - 1; i < len(closes); i++ {
-		macdLine[i] = fastEMA[i] - slowEMA[i]
-	}
-
-	// Compute signal line as EMA of the MACD line starting from index slow-1
-	signalLine := emaFrom(macdLine, slow-1, signal)
-
-	start := slow - 1 + signal // first index where both lines are valid
-	var trades []Trade
-	inPosition := false
-	buyIdx := 0
-
-	for i := start; i < len(closes); i++ {
-		prev := signalLine[i-1]
-		curr := signalLine[i]
-		ml := macdLine[i]
-		mlPrev := macdLine[i-1]
-
-		if !inPosition && mlPrev <= prev && ml > curr {
-			buyIdx = i
-			inPosition = true
-		} else if inPosition && mlPrev >= prev && ml < curr {
-			trades = append(trades, Trade{BuyIdx: buyIdx, SellIdx: i})
-			inPosition = false
-		}
-	}
-
-	return trades
+	return macdCrossovers(EMA(closes, fast), EMA(closes, slow), slow, signal)
 }
 
 // emaFrom computes an EMA of src starting at index startIdx, using a window

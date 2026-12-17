@@ -9,17 +9,31 @@ import {
   useXAxisScale,
   useYAxisScale,
 } from 'recharts'
-import { niceScale } from '../../utils/chartUtils.js'
+import {
+  AXIS_TICK_STYLE,
+  CHART_MARGIN,
+  TOOLTIP_CONTENT_STYLE,
+  Y_AXIS_WIDTH,
+  formatDollars,
+  formatWholeDollars,
+  niceScale,
+} from '../../utils/chartUtils.js'
+import { formatIsoDate, parseIsoDate } from '../../utils/format.js'
 import styles from './BacktestChart.module.css'
 
 const PROFIT_COLOR = '#22c55e'
 const LOSS_COLOR   = '#ef4444'
+const LEGEND_ITEMS = [
+  { fill: PROFIT_COLOR, label: 'Profit' },
+  { fill: LOSS_COLOR,   label: 'Loss'   },
+]
+const MARKER_SIZE = 8
 
-function Triangle({ cx, cy, fill, direction }) {
-  const size = 8
-  const points = direction === 'up'
-    ? `${cx},${cy - size} ${cx - size},${cy + size} ${cx + size},${cy + size}`
-    : `${cx},${cy + size} ${cx - size},${cy - size} ${cx + size},${cy - size}`
+// Buy markers point up from below the price; sell markers point down from above.
+function Triangle({ cx, cy, fill, isBuy }) {
+  const tip = isBuy ? cy - MARKER_SIZE : cy + MARKER_SIZE
+  const base = isBuy ? cy + MARKER_SIZE : cy - MARKER_SIZE
+  const points = `${cx},${tip} ${cx - MARKER_SIZE},${base} ${cx + MARKER_SIZE},${base}`
   return <polygon points={points} fill={fill} opacity={0.9} />
 }
 
@@ -37,18 +51,14 @@ function SignalMarkers({ signals }) {
         const cx = xScale(s.date) + bw
         const cy = yScale(s.price)
         if (cx == null || cy == null || isNaN(cx) || isNaN(cy)) return null
-        return <Triangle key={i} cx={cx} cy={cy} fill={s.fill} direction={s.direction} />
+        return <Triangle key={i} cx={cx} cy={cy} fill={s.fill} isBuy={s.isBuy} />
       })}
     </g>
   )
 }
 
-function fmtDate(dateStr) {
-  const [y, m, d] = dateStr.split('-').map(Number)
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', year: 'numeric',
-  })
-}
+const formatMonthTick = (dateStr) =>
+  parseIsoDate(dateStr).toLocaleDateString(undefined, { month: 'short', year: '2-digit' })
 
 export default function BacktestChart({ priceData, results }) {
   if (!priceData?.length) return null
@@ -71,60 +81,46 @@ export default function BacktestChart({ priceData, results }) {
         date: s.date,
         price: s.price,
         fill: profit >= 0 ? PROFIT_COLOR : LOSS_COLOR,
-        direction: s.type === 'buy' ? 'up' : 'down',
+        isBuy: s.type === 'buy',
       })
     })
   })
 
-  const legendItems = [
-    { fill: PROFIT_COLOR, label: 'Profit' },
-    { fill: LOSS_COLOR,   label: 'Loss'   },
-  ]
-
   const prices = priceData.map((p) => p.close).filter(Number.isFinite)
   const { min, max, ticks: priceTicks } = niceScale(Math.min(...prices), Math.max(...prices))
-  const domain = [min, max]
 
   return (
     <div className={styles.chartWrap}>
       <div className={styles.legend}>
-        {legendItems.map((item, i) => (
-          <span key={i} className={styles.legendItem}>
+        {LEGEND_ITEMS.map((item) => (
+          <span key={item.label} className={styles.legendItem}>
             <span className={styles.legendDot} style={{ background: item.fill }} />
             {item.label}
           </span>
         ))}
       </div>
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={chartData} margin={{ top: 4, right: 16, left: 0, bottom: 0 }}>
+        <ComposedChart data={chartData} margin={CHART_MARGIN}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
           <XAxis
             dataKey="date"
             interval="preserveStartEnd"
             tickLine={false}
-            tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
-            tickFormatter={(d) => {
-              const [y, m] = d.split('-').map(Number)
-              return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'short', year: '2-digit' })
-            }}
+            tick={AXIS_TICK_STYLE}
+            tickFormatter={formatMonthTick}
           />
           <YAxis
-            domain={domain}
+            domain={[min, max]}
             ticks={priceTicks}
-            tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
+            tick={AXIS_TICK_STYLE}
             tickLine={false}
-            tickFormatter={(v) => `$${v.toFixed(0)}`}
-            width={60}
+            tickFormatter={formatWholeDollars}
+            width={Y_AXIS_WIDTH}
           />
           <Tooltip
-            contentStyle={{
-              background: 'var(--bg-card)',
-              border: '1px solid var(--border)',
-              borderRadius: 8,
-              fontSize: 12,
-            }}
-            formatter={(value, name) => [`$${Number(value).toFixed(2)}`, name]}
-            labelFormatter={fmtDate}
+            contentStyle={TOOLTIP_CONTENT_STYLE}
+            formatter={(value, name) => [formatDollars(value), name]}
+            labelFormatter={formatIsoDate}
           />
           <Line
             type="monotone"

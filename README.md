@@ -270,46 +270,88 @@ App: `http://localhost:5173`
 
 ## Testing
 
+369 tests across five suites. Everything below is also run by the pre-commit
+hooks and by CI, so a green local run means a green pipeline.
+
+| Suite | Tests | Needs a running stack? |
+|-------|-------|------------------------|
+| Backend (pytest) | 108 | No — external services are mocked |
+| Frontend (Vitest) | 141 | No |
+| Go gateway | 40 | No — in-memory [miniredis](https://github.com/alicebob/miniredis) |
+| Go backtest service | 62 | No — in-memory miniredis |
+| End-to-end (Playwright) | 18 | **Yes** — the full Docker stack |
+
+Run everything except the end-to-end suite:
+
+```bash
+cd src/backend  && venv/bin/python -m pytest
+cd src/frontend && npm run lint && npm test
+cd src/gateway  && go test ./...
+cd src/backtest && go test ./...
+```
+
+### Coverage gates
+
+Both application suites fail if coverage drops below its current floor, so the
+number can only go up. The thresholds are ratchets, not targets — raise them as
+coverage improves.
+
+| Suite | Current | Floor | Configured in |
+|-------|---------|-------|---------------|
+| Backend | 83% | 80% | `src/backend/pyproject.toml` |
+| Frontend | 65% | 65 / 61 / 59 / 66 (stmt/branch/func/line) | `src/frontend/vite.config.js` |
+
+Coverage runs on every invocation of `pytest` and `npm test`, so local runs
+report the same figure CI does. Test files are excluded from the measurement and
+the frontend counts *all* sources — a component with no test at all is scored as
+zero rather than omitted.
+
 ### Backend (Python / pytest)
 
-96 tests — no real API calls are made; all external services are mocked.
+108 tests — no real API calls; all external services are mocked.
 
 ```bash
 cd src/backend
-venv/bin/pytest tests/ -v
+venv/bin/python -m pytest          # with coverage and the gate
+venv/bin/python -m pytest -q --no-cov   # faster, no coverage
 ```
 
 | File | Tests | What it covers |
 |------|-------|---------------|
-| `test_auth.py` | 6 | Login, wrong password, missing/expired token |
-| `test_quote.py` | 7 | `GET /api/quote/{symbol}` — happy path, 404, 502, auth |
-| `test_financials.py` | 9 | `GET /api/financials/{symbol}` — shape, groups, 404, 502, auth |
-| `test_chart_route.py` | 16 | EOD, candlestick, intraday endpoints — shape, range, auth |
 | `test_chart_service.py` | 24 | Service-level normalisation and cache behaviour |
-| `test_finnhub_service.py` | 13 | Service functions and TTL cache |
+| `test_chart_route.py` | 16 | EOD, candlestick, intraday endpoints — shape, range, auth |
+| `test_finnhub_service.py` | 13 | Service functions and retry behaviour |
+| `test_log.py` | 11 | `/api/log` — context bounds, reserved-name safety, log-field forgery |
+| `test_financials.py` | 9 | `GET /api/financials/{symbol}` — shape, groups, 404, 502, auth |
 | `test_options.py` | 8 | Options chain — shape, empty response, auth |
+| `test_mcp_route.py` | 8 | MCP tool list and call endpoints — auth, happy path, tool errors |
+| `test_quote.py` | 7 | `GET /api/quote/{symbol}` — happy path, 404, 502, auth |
+| `test_auth.py` | 6 | Login, wrong password, missing/expired token |
 | `test_ai_route.py` | 6 | SSE chat stream — tokens, error mid-stream, auth |
-| `test_mcp_route.py` | 7 | MCP tool call endpoint — auth, happy path, tool errors |
 
 ### Frontend (Vitest)
 
-104 tests — no backend connection required.
+141 tests — no backend connection required.
 
 ```bash
 cd src/frontend
-npm test          # single run
-npm run test:watch  # watch mode
+npm run lint        # ESLint, including the react-hooks rules
+npm test            # single run, with coverage and the gate
+npm run test:watch  # watch mode, no coverage
 ```
 
 | File | Tests | What it covers |
 |------|-------|---------------|
 | `indicators.test.js` | 20 | `calcSMA`, `calcRSI`, `calcMACD`, `calcVMACD` — null propagation, rolling averages, histogram invariant |
-| `MetricsGroup.test.jsx` | 15 | Dollar / percent / percent_decimal formatting, series `asOf` date, null filtering |
-| `CompareTable.test.jsx` | 14 | Formatting, loading/error states, remove button, sort |
+| `MetricsGroup.test.jsx` | 16 | Dollar / percent / percent_decimal formatting, series `asOf` date, null filtering |
+| `CompareTable.test.jsx` | 15 | Formatting, loading/error states, remove button, sort |
+| `BacktestPanel.test.jsx` | 15 | Symbol load, strategy selection and parameters, run lifecycle, error handling |
+| `TradesTable.test.jsx` | 13 | Compounded totals, formatting, empty strategies, CSV export |
 | `ReportedFinancials.test.jsx` | 13 | Section titles, B/M suffixes, empty sections skipped |
 | `StockChart.test.jsx` | 10 | Mode and range toggles, loading/error/empty states |
 | `chartUtils.test.js` | 9 | `niceScale` — tick ordering, range coverage, flat/zero/non-finite inputs |
 | `OptionsChain.test.jsx` | 7 | Calls/puts display, strike filter, loading/error states |
+| `BacktestChart.test.jsx` | 7 | Renders per strategy, signal traversal, empty and partial results |
 | `SearchBar.test.jsx` | 4 | Uppercases and trims input, blank guard, custom placeholder |
 | `QuoteCard.test.jsx` | 4 | Symbol display, `$` prefix + two decimals, null fields show `—` |
 | `LoginPage.test.jsx` | 4 | Password field, wrong password error, successful login, token persisted |
@@ -317,32 +359,74 @@ npm run test:watch  # watch mode
 
 ### Go gateway (Go test)
 
-33 tests — uses an in-memory [miniredis](https://github.com/alicebob/miniredis) server; no real Redis required.
+40 tests — uses an in-memory miniredis server; no real Redis required.
 
 ```bash
 cd src/gateway
-go test ./tests/... -v
-
-# Run a single test
-go test ./tests/... -run TestHandleAPI_CacheHit -v
+go test ./...
+go test -race ./...                       # the quota logic is concurrent
+go test ./tests/... -run TestHandleAPI_CacheHit -v   # a single test
 ```
 
 | File | Tests | What it covers |
 |------|-------|---------------|
-| `tests/config_test.go` | — | `RuleFor()` maps every route prefix to the correct API and cache TTL |
-| `tests/cache_test.go` | — | Redis cache get/set/expiry, quota increment/check, `AllQuotaStatus` |
-| `tests/handler_test.go` | — | Proxy passthrough, cache hit/miss, 429 on quota exhausted, auth passthrough |
+| `main_test.go` | 11 | Route auth (including cached responses), CORS preflight, server timeouts |
+| `tests/handler_test.go` | 17 | Proxy passthrough, cache hit/miss, atomic quota reservation and release |
+| `tests/cache_test.go` | 11 | Redis cache get/set/expiry, quota counters, `AllQuotaStatus` |
+| `tests/config_test.go` | 1 | `RuleFor()` maps every route prefix to the correct API and cache TTL |
 
 ### Go backtest service (Go test)
 
-40 tests — pure unit tests, no network or Redis required.
+62 tests — uses in-memory miniredis for the rate limiter; no real Redis required.
 
 ```bash
 cd src/backtest
-go test . -v
+go test ./...
+go test -race ./...
 ```
 
-Covers rate limiting (`allowRequest`), IP extraction, parameter validation, position intersection, P&L calculation, and the HTTP handler end-to-end.
+Covers the Redis-backed rate limiter (per-IP budget, window expiry, shared
+across instances, atomic under concurrency), IP extraction, parameter
+validation, position intersection, P&L calculation, server timeouts, and the
+HTTP handler end-to-end.
+
+### End-to-end (Playwright)
+
+18 tests against the **real Docker stack** — nginx, the Go gateway, FastAPI, the
+backtest service and Redis. These cover the wiring between services, which the
+unit suites cannot see: a gateway serving cached responses without auth, an
+nginx config that fails to start, a session-expiry path that never fires.
+
+```bash
+cd src/frontend
+npm run e2e        # starts the stack if it is not already up
+npm run e2e:ui     # Playwright UI mode, for debugging a failure
+npx playwright test e2e/auth.spec.js   # a single spec
+```
+
+First run only, to fetch the browser:
+
+```bash
+cd src/frontend && npx playwright install --with-deps chromium
+```
+
+The suite authenticates once and reuses the session, because `/api/auth/login`
+is rate limited to 5 requests per minute — logging in per test exhausts that
+budget and fails on 429s. The password is read from `src/backend/.env`
+automatically, so no environment variable is needed locally.
+
+| File | Tests | What it covers |
+|------|-------|---------------|
+| `auth.setup.js` | 1 | Logs in once and saves the session for the rest of the suite |
+| `auth.spec.js` | 9 | Login form, API auth (including warm-cache requests), malformed and expired tokens, logout |
+| `app.spec.js` | 8 | SPA and asset serving, tab navigation, deep links, nginx security headers, ticker lookup, a full backtest run |
+
+Two tests call live Finnhub and FMP. They accept either real data or a clearly
+reported upstream error, so a provider outage does not fail the build — but a
+silently blank panel still does.
+
+In CI these run only when the repository secrets are configured; without them
+the job reports why and skips, rather than failing the build.
 
 ---
 

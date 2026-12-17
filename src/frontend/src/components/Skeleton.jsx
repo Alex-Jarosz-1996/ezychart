@@ -1,5 +1,7 @@
 import styles from './Skeleton.module.css'
 
+const QUOTE_FIELD_COUNT = 5
+
 function Line({ width = '100%', height = '14px' }) {
   return <div className={styles.line} style={{ width, height }} />
 }
@@ -12,10 +14,10 @@ export function SkeletonQuoteCard() {
         <Line width="130px" height="18px" />
       </div>
       <div className={styles.quoteItems}>
-        {[80, 80, 80, 80, 80].map((w, i) => (
+        {Array.from({ length: QUOTE_FIELD_COUNT }, (_, i) => (
           <div key={i} className={styles.quoteItem}>
             <Line width="56px" height="11px" />
-            <Line width={`${w}px`} height="22px" />
+            <Line width="80px" height="22px" />
           </div>
         ))}
       </div>

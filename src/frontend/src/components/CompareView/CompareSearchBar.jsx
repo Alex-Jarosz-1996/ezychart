@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { MAX_SYMBOL_LENGTH } from '../../constants.js'
 import styles from './CompareSearchBar.module.css'
 
 export default function CompareSearchBar({ onAdd, count, max = 10 }) {
@@ -22,7 +23,7 @@ export default function CompareSearchBar({ onAdd, count, max = 10 }) {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="Add ticker..."
-          maxLength={10}
+          maxLength={MAX_SYMBOL_LENGTH}
           disabled={full}
         />
         <button className={styles.button} type="submit" disabled={full}>

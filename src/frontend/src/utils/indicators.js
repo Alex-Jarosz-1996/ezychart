@@ -55,52 +55,36 @@ function calcVWMA(closes, volumes, period) {
   })
 }
 
-export function calcVMACD(closes, volumes, fast = 12, slow = 26, signal = 9) {
-  const fastVWMA = calcVWMA(closes, volumes, fast)
-  const slowVWMA = calcVWMA(closes, volumes, slow)
-  const macdLine = closes.map((_, i) =>
-    fastVWMA[i] != null && slowVWMA[i] != null ? fastVWMA[i] - slowVWMA[i] : null
+// Pairs a MACD-style line (fast MA − slow MA) with its signal line, an EMA of
+// the line seeded from its first `signal` valid values.
+function macdSeries(fastMA, slowMA, signal) {
+  const length = fastMA.length
+  const macdLine = fastMA.map((fast, i) =>
+    fast != null && slowMA[i] != null ? fast - slowMA[i] : null
   )
-  const signalLine = new Array(closes.length).fill(null)
   const firstValid = macdLine.findIndex(v => v != null)
-  if (firstValid === -1 || firstValid + signal > closes.length) {
-    return closes.map(() => ({ macd: null, signal: null, histogram: null }))
+  if (firstValid === -1 || firstValid + signal > length) {
+    return macdLine.map(() => ({ macd: null, signal: null, histogram: null }))
   }
+  const signalLine = new Array(length).fill(null)
   let seedSum = 0
   for (let i = firstValid; i < firstValid + signal; i++) seedSum += macdLine[i]
   signalLine[firstValid + signal - 1] = seedSum / signal
   const k = 2 / (signal + 1)
-  for (let i = firstValid + signal; i < closes.length; i++) {
+  for (let i = firstValid + signal; i < length; i++) {
     signalLine[i] = macdLine[i] * k + signalLine[i - 1] * (1 - k)
   }
-  return closes.map((_, i) => ({
-    macd: macdLine[i],
+  return macdLine.map((macd, i) => ({
+    macd,
     signal: signalLine[i],
-    histogram: macdLine[i] != null && signalLine[i] != null ? macdLine[i] - signalLine[i] : null,
+    histogram: macd != null && signalLine[i] != null ? macd - signalLine[i] : null,
   }))
 }
 
+export function calcVMACD(closes, volumes, fast = 12, slow = 26, signal = 9) {
+  return macdSeries(calcVWMA(closes, volumes, fast), calcVWMA(closes, volumes, slow), signal)
+}
+
 export function calcMACD(closes, fast = 12, slow = 26, signal = 9) {
-  const fastEMA = calcEMA(closes, fast)
-  const slowEMA = calcEMA(closes, slow)
-  const macdLine = closes.map((_, i) =>
-    fastEMA[i] != null && slowEMA[i] != null ? fastEMA[i] - slowEMA[i] : null
-  )
-  const signalLine = new Array(closes.length).fill(null)
-  const firstValid = macdLine.findIndex(v => v != null)
-  if (firstValid === -1 || firstValid + signal > closes.length) {
-    return closes.map(() => ({ macd: null, signal: null, histogram: null }))
-  }
-  let seedSum = 0
-  for (let i = firstValid; i < firstValid + signal; i++) seedSum += macdLine[i]
-  signalLine[firstValid + signal - 1] = seedSum / signal
-  const k = 2 / (signal + 1)
-  for (let i = firstValid + signal; i < closes.length; i++) {
-    signalLine[i] = macdLine[i] * k + signalLine[i - 1] * (1 - k)
-  }
-  return closes.map((_, i) => ({
-    macd: macdLine[i],
-    signal: signalLine[i],
-    histogram: macdLine[i] != null && signalLine[i] != null ? macdLine[i] - signalLine[i] : null,
-  }))
+  return macdSeries(calcEMA(closes, fast), calcEMA(closes, slow), signal)
 }

@@ -9,21 +9,24 @@ class FinnhubRateLimitError(Exception):
     pass
 
 
+_RATE_LIMIT_ATTEMPTS = 2
+_RATE_LIMIT_BACKOFF_SECONDS = 1
+# Finnhub reports market cap and enterprise value in millions of dollars.
+_MILLION = 1_000_000
+
+_client = finnhub.Client(api_key=settings.finnhub_api_key)
+
+
 def _call_with_retry(fn):
-    for _ in range(2):
+    for _ in range(_RATE_LIMIT_ATTEMPTS):
         try:
             return fn()
         except Exception as e:
             if "429" not in str(e):
                 raise
-            time.sleep(1)
+            time.sleep(_RATE_LIMIT_BACKOFF_SECONDS)
 
     raise FinnhubRateLimitError("Finnhub rate limit exceeded")
-
-
-API_KEY = settings.finnhub_api_key
-
-_client = finnhub.Client(api_key=API_KEY)
 
 
 def get_quote(symbol: str) -> dict:
@@ -53,13 +56,15 @@ def build_metrics(symbol: str) -> dict:
             return {"value": entries[0].get("v"), "asOf": entries[0].get("period")}
         return None
 
+    def in_dollars(key: str):
+        millions = metric.get(key)
+        return None if millions is None else millions * _MILLION
+
     return {
         "valuation": {
             "52WeekHigh": metric.get("52WeekHigh"),
             "52WeekLow": metric.get("52WeekLow"),
-            "marketCap": metric.get("marketCapitalization") * 1_000_000
-            if metric.get("marketCapitalization") is not None
-            else None,
+            "marketCap": in_dollars("marketCapitalization"),
             "dividendYieldTTM": metric.get("currentDividendYieldTTM"),
             "dividendPerShareTTM": metric.get("dividendPerShareTTM"),
             "epsGrowthTTMYoy": metric.get("epsGrowthTTMYoy"),
@@ -97,9 +102,7 @@ def build_metrics(symbol: str) -> dict:
             "cashPerShareAnnual": metric.get("cashPerSharePerShareAnnual"),
         },
         "ev": {
-            "enterpriseValue": metric.get("enterpriseValue") * 1_000_000
-            if metric.get("enterpriseValue") is not None
-            else None,
+            "enterpriseValue": in_dollars("enterpriseValue"),
             "evEbitdaTTM": latest("evEbitdaTTM"),
             "evRevenueTTM": latest("evRevenueTTM"),
             "evFreeCashFlowTTM": metric.get("currentEv/freeCashFlowTTM"),
@@ -117,9 +120,7 @@ def build_metrics(symbol: str) -> dict:
 def build_reported(symbol: str) -> dict:
     raw = get_financials_reported(symbol)
     data = raw.get("data", [])
-    if not data:
-        return {"balanceSheet": [], "incomeStatement": [], "cashFlowStatement": []}
-    report = data[0].get("report", {})
+    report = data[0].get("report", {}) if data else {}
     return {
         "balanceSheet": report.get("bs", []),
         "incomeStatement": report.get("ic", []),

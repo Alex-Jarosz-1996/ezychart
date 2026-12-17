@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { MAX_SYMBOL_LENGTH } from '../constants.js'
 import styles from './SearchBar.module.css'
 
 export default function SearchBar({ onSearch, placeholder = 'Enter ticker symbol...' }) {
@@ -17,7 +18,7 @@ export default function SearchBar({ onSearch, placeholder = 'Enter ticker symbol
         value={value}
         onChange={(e) => setValue(e.target.value)}
         placeholder={placeholder}
-        maxLength={10}
+        maxLength={MAX_SYMBOL_LENGTH}
       />
       <button className={styles.button} type="submit">Search</button>
     </form>

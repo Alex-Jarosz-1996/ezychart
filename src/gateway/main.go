@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"log/slog"
 	"math/rand"
 	"net/http"
@@ -20,6 +19,8 @@ import (
 )
 
 var jwtSecret []byte
+
+const bearerPrefix = "Bearer "
 
 // statusWriter captures the HTTP status code written by a handler.
 type statusWriter struct {
@@ -92,19 +93,11 @@ func main() {
 	}
 	slog.Info("connected to Redis", "addr", redisAddr)
 
-	target, err := url.Parse(fastapiURL)
-	if err != nil {
-		slog.Error("invalid FASTAPI_URL", "url", fastapiURL, "error", err)
-		os.Exit(1)
-	}
-
-	backtestTarget, err := url.Parse(backtestURL)
-	if err != nil {
-		slog.Error("invalid BACKTEST_URL", "url", backtestURL, "error", err)
-		os.Exit(1)
-	}
-
-	gw := core.NewGateway(db, core.NewProxy(target, db), core.NewBacktestProxy(backtestTarget))
+	gw := core.NewGateway(
+		db,
+		core.NewProxy(mustParseURL("FASTAPI_URL", fastapiURL), db),
+		core.NewBacktestProxy(mustParseURL("BACKTEST_URL", backtestURL)),
+	)
 
 	srv := newServer(":8080", loggingMiddleware(newMux(gw)))
 
@@ -202,11 +195,11 @@ func requireAuth(next http.HandlerFunc) http.HandlerFunc {
 func authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		authHeader := r.Header.Get("Authorization")
-		if !strings.HasPrefix(authHeader, "Bearer ") {
-			jsonError(w, "missing token", http.StatusUnauthorized)
+		tokenStr, found := strings.CutPrefix(authHeader, bearerPrefix)
+		if !found {
+			core.WriteJSONError(w, http.StatusUnauthorized, "missing token")
 			return
 		}
-		tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
 		_, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {
 			if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 				return nil, jwt.ErrSignatureInvalid
@@ -214,17 +207,20 @@ func authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 			return jwtSecret, nil
 		})
 		if err != nil {
-			jsonError(w, "invalid token", http.StatusUnauthorized)
+			core.WriteJSONError(w, http.StatusUnauthorized, "invalid token")
 			return
 		}
 		next(w, r)
 	}
 }
 
-func jsonError(w http.ResponseWriter, msg string, code int) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+func mustParseURL(envName, raw string) *url.URL {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		slog.Error("invalid "+envName, "url", raw, "error", err)
+		os.Exit(1)
+	}
+	return parsed
 }
 
 func getenv(key, fallback string) string {

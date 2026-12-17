@@ -1,219 +1,69 @@
-import { useState, useRef, useEffect } from 'react'
-import styles from './MetricsGroup.module.css'
+import { MetricFormat, formatMetric } from '../../utils/format.js'
+import FilterableTable from './FilterableTable.jsx'
 
-const LABELS = {
-  '52WeekHigh': '52-Week High',
-  '52WeekLow': '52-Week Low',
-  marketCap: 'Market Cap',
-  dividendYieldTTM: 'Dividend Yield (TTM)',
-  dividendPerShareTTM: 'Dividend Per Share (TTM)',
-  epsGrowthTTMYoy: 'EPS Growth TTM YoY',
-  peTTM: 'P/E (TTM)',
-  psTTM: 'P/S (TTM)',
-  pb: 'P/B',
-  eps: 'EPS',
-  roaTTM: 'ROA (TTM)',
-  roeTTM: 'ROE (TTM)',
-  roicTTM: 'ROIC (TTM)',
-  rotcTTM: 'ROTC (TTM)',
-  grossMarginTTM: 'Gross Margin (TTM)',
-  netProfitMarginTTM: 'Net Profit Margin (TTM)',
-  operatingMarginTTM: 'Operating Margin (TTM)',
-  pretaxMarginTTM: 'Pretax Margin (TTM)',
-  currentRatio: 'Current Ratio',
-  quickRatio: 'Quick Ratio',
-  totalDebtToEquity: 'Total Debt / Equity',
-  totalDebtToTotalAsset: 'Total Debt / Total Assets',
-  totalDebtToTotalCapital: 'Total Debt / Total Capital',
-  bookValue: 'Book Value',
-  ebitPerShare: 'EBIT Per Share',
-  ebitdPerShareTTM: 'EBITD Per Share (TTM)',
-  bookValuePerShareAnnual: 'Book Value Per Share (Annual)',
-  cashPerShareAnnual: 'Cash Per Share (Annual)',
-  enterpriseValue: 'Enterprise Value',
-  evEbitdaTTM: 'EV / EBITDA (TTM)',
-  evRevenueTTM: 'EV / Revenue (TTM)',
-  evFreeCashFlowTTM: 'EV / Free Cash Flow (TTM)',
-  cashFlowPerShareAnnual: 'Cash Flow Per Share (Annual)',
-  fcfPerShareTTM: 'FCF Per Share (TTM)',
-  pfcfTTM: 'P/FCF (TTM)',
-  pcfShareTTM: 'P/CF Per Share (TTM)',
-  pfcfShareTTM: 'P/FCF Per Share (TTM)',
+const { PLAIN, DOLLAR, PERCENT, PERCENT_DECIMAL } = MetricFormat
+
+const METRICS = {
+  '52WeekHigh':            { label: '52-Week High',                  format: DOLLAR },
+  '52WeekLow':             { label: '52-Week Low',                   format: DOLLAR },
+  marketCap:               { label: 'Market Cap',                    format: DOLLAR },
+  dividendYieldTTM:        { label: 'Dividend Yield (TTM)',          format: PERCENT },
+  dividendPerShareTTM:     { label: 'Dividend Per Share (TTM)',      format: DOLLAR },
+  epsGrowthTTMYoy:         { label: 'EPS Growth TTM YoY',            format: PERCENT },
+  peTTM:                   { label: 'P/E (TTM)',                     format: PLAIN },
+  psTTM:                   { label: 'P/S (TTM)',                     format: PLAIN },
+  pb:                      { label: 'P/B',                           format: PLAIN },
+  eps:                     { label: 'EPS',                           format: DOLLAR },
+  roaTTM:                  { label: 'ROA (TTM)',                     format: PERCENT_DECIMAL },
+  roeTTM:                  { label: 'ROE (TTM)',                     format: PERCENT_DECIMAL },
+  roicTTM:                 { label: 'ROIC (TTM)',                    format: PERCENT_DECIMAL },
+  rotcTTM:                 { label: 'ROTC (TTM)',                    format: PERCENT_DECIMAL },
+  grossMarginTTM:          { label: 'Gross Margin (TTM)',            format: PERCENT },
+  netProfitMarginTTM:      { label: 'Net Profit Margin (TTM)',       format: PERCENT },
+  operatingMarginTTM:      { label: 'Operating Margin (TTM)',        format: PERCENT },
+  pretaxMarginTTM:         { label: 'Pretax Margin (TTM)',           format: PERCENT },
+  currentRatio:            { label: 'Current Ratio',                 format: PLAIN },
+  quickRatio:              { label: 'Quick Ratio',                   format: PLAIN },
+  totalDebtToEquity:       { label: 'Total Debt / Equity',           format: PLAIN },
+  totalDebtToTotalAsset:   { label: 'Total Debt / Total Assets',     format: PLAIN },
+  totalDebtToTotalCapital: { label: 'Total Debt / Total Capital',    format: PLAIN },
+  bookValue:               { label: 'Book Value',                    format: DOLLAR },
+  ebitPerShare:            { label: 'EBIT Per Share',                format: DOLLAR },
+  ebitdPerShareTTM:        { label: 'EBITD Per Share (TTM)',         format: DOLLAR },
+  bookValuePerShareAnnual: { label: 'Book Value Per Share (Annual)', format: DOLLAR },
+  cashPerShareAnnual:      { label: 'Cash Per Share (Annual)',       format: DOLLAR },
+  enterpriseValue:         { label: 'Enterprise Value',              format: DOLLAR },
+  evEbitdaTTM:             { label: 'EV / EBITDA (TTM)',             format: PLAIN },
+  evRevenueTTM:            { label: 'EV / Revenue (TTM)',            format: PLAIN },
+  evFreeCashFlowTTM:       { label: 'EV / Free Cash Flow (TTM)',     format: PLAIN },
+  cashFlowPerShareAnnual:  { label: 'Cash Flow Per Share (Annual)',  format: DOLLAR },
+  fcfPerShareTTM:          { label: 'FCF Per Share (TTM)',           format: DOLLAR },
+  pfcfTTM:                 { label: 'P/FCF (TTM)',                   format: PLAIN },
+  pcfShareTTM:             { label: 'P/CF Per Share (TTM)',          format: PLAIN },
+  pfcfShareTTM:            { label: 'P/FCF Per Share (TTM)',         format: PLAIN },
 }
 
-const DOLLAR_KEYS = new Set([
-  '52WeekHigh', '52WeekLow', 'dividendPerShareTTM',
-  'eps', 'bookValue', 'ebitPerShare', 'ebitdPerShareTTM',
-  'bookValuePerShareAnnual', 'cashPerShareAnnual',
-  'cashFlowPerShareAnnual', 'fcfPerShareTTM',
-  'marketCap', 'enterpriseValue',
-])
+const UNKNOWN_METRIC = { format: PLAIN }
 
-const PERCENT_KEYS = new Set([
-  'dividendYieldTTM', 'epsGrowthTTMYoy',
-  'grossMarginTTM', 'netProfitMarginTTM', 'operatingMarginTTM', 'pretaxMarginTTM',
-])
+// The API sends a metric either as a plain number or, for quarterly series, as
+// { value, asOf }.
+const isSeries = (raw) => typeof raw === 'object' && 'value' in raw
 
-const PERCENT_DECIMAL_KEYS = new Set(['roaTTM', 'roeTTM', 'roicTTM', 'rotcTTM'])
+const isPresent = (raw) => raw != null && !(isSeries(raw) && raw.value === null)
 
-function fmtNum(n, key) {
-  if (n === null || n === undefined) return '—'
-  let value = n
-  let suffix = ''
-  let prefix = ''
-
-  if (PERCENT_DECIMAL_KEYS.has(key)) {
-    value = n * 100
-    suffix = '%'
-  } else if (PERCENT_KEYS.has(key)) {
-    suffix = '%'
-  } else if (DOLLAR_KEYS.has(key)) {
-    prefix = '$'
-  }
-
-  let formatted
-  if (Math.abs(value) >= 1e12) formatted = `${(value / 1e12).toFixed(2)}T`
-  else if (Math.abs(value) >= 1e9) formatted = `${(value / 1e9).toFixed(2)}B`
-  else if (Math.abs(value) >= 1e6) formatted = `${(value / 1e6).toFixed(2)}M`
-  else formatted = value.toFixed(2)
-
-  return `${prefix}${formatted}${suffix}`
-}
-
-function formatValue(val, key) {
-  if (val === null || val === undefined) return '—'
-  if (typeof val === 'object' && 'value' in val) {
-    const v = val.value
-    if (v === null || v === undefined) return '—'
-    const formatted = typeof v === 'number' ? fmtNum(v, key) : v
-    return val.asOf ? `${formatted} (${val.asOf})` : formatted
-  }
-  if (typeof val === 'number') return fmtNum(val, key)
-  return String(val)
+function formatValue(raw, format) {
+  const value = isSeries(raw) ? raw.value : raw
+  if (value == null) return '—'
+  const formatted = typeof value === 'number' ? formatMetric(value, format) : String(value)
+  return isSeries(raw) && raw.asOf ? `${formatted} (${raw.asOf})` : formatted
 }
 
 export default function MetricsGroup({ title, data }) {
-  const collapseKey = `finnhub_group_collapsed_${title}`
-  const hiddenKey = `finnhub_hidden_metrics_${title}`
-
-  const [collapsed, setCollapsed] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(collapseKey)) ?? false }
-    catch { return false }
-  })
-
-  const [hiddenKeys, setHiddenKeys] = useState(() => {
-    try { return new Set(JSON.parse(localStorage.getItem(hiddenKey)) || []) }
-    catch { return new Set() }
-  })
-
-  const [showPanel, setShowPanel] = useState(false)
-  const panelRef = useRef(null)
-
-  useEffect(() => {
-    const handler = (e) => {
-      if (panelRef.current && !panelRef.current.contains(e.target)) setShowPanel(false)
-    }
-    if (showPanel) document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [showPanel])
-
-  const toggleCollapse = () => {
-    const next = !collapsed
-    setCollapsed(next)
-    localStorage.setItem(collapseKey, JSON.stringify(next))
-  }
-
-  const toggleKey = (key) => {
-    setHiddenKeys((prev) => {
-      const next = new Set(prev)
-      next.has(key) ? next.delete(key) : next.add(key)
-      localStorage.setItem(hiddenKey, JSON.stringify([...next]))
-      return next
+  const rows = Object.entries(data)
+    .filter(([, raw]) => isPresent(raw))
+    .map(([key, raw]) => {
+      const { label = key, format } = METRICS[key] ?? UNKNOWN_METRIC
+      return { key, label, value: formatValue(raw, format) }
     })
-  }
-
-  const toggleAll = (allKeys) => {
-    const allHidden = allKeys.every((k) => hiddenKeys.has(k))
-    setHiddenKeys((prev) => {
-      const next = new Set(prev)
-      if (allHidden) allKeys.forEach((k) => next.delete(k))
-      else allKeys.forEach((k) => next.add(k))
-      localStorage.setItem(hiddenKey, JSON.stringify([...next]))
-      return next
-    })
-  }
-
-  const entries = Object.entries(data).filter(([, v]) => {
-    if (v === null || v === undefined) return false
-    if (typeof v === 'object' && 'value' in v && v.value === null) return false
-    return true
-  })
-
-  if (entries.length === 0) return null
-
-  const allKeys = entries.map(([k]) => k)
-  const visibleEntries = entries.filter(([k]) => !hiddenKeys.has(k))
-  const allHidden = allKeys.every((k) => hiddenKeys.has(k))
-  const someHidden = allKeys.some((k) => hiddenKeys.has(k))
-
-  return (
-    <div className={styles.section}>
-      <div className={styles.titleRow}>
-        <button
-          className={styles.collapseBtn}
-          onClick={toggleCollapse}
-          aria-expanded={!collapsed}
-          aria-label={`Toggle ${title}`}
-        >
-          <span className={styles.chevron}>{collapsed ? '▶' : '▼'}</span>
-          <span className={styles.title}>{title}</span>
-        </button>
-        <div ref={panelRef} className={styles.panelWrapper}>
-          <button
-            className={styles.filterBtn}
-            onClick={() => setShowPanel((v) => !v)}
-            aria-label={`Filter ${title} metrics`}
-          >
-            ⚙
-          </button>
-          {showPanel && (
-            <div className={styles.panel}>
-              <label className={styles.panelLabelAll}>
-                <input
-                  type="checkbox"
-                  checked={!allHidden}
-                  ref={(el) => { if (el) el.indeterminate = someHidden && !allHidden }}
-                  onChange={() => toggleAll(allKeys)}
-                />
-                All
-              </label>
-              <div className={styles.panelDivider} />
-              {entries.map(([key]) => (
-                <label key={key} className={styles.panelLabel}>
-                  <input
-                    type="checkbox"
-                    checked={!hiddenKeys.has(key)}
-                    onChange={() => toggleKey(key)}
-                  />
-                  {LABELS[key] || key}
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-      {!collapsed && visibleEntries.length > 0 && (
-        <table className={styles.table}>
-          <tbody>
-            {visibleEntries.map(([key, val]) => (
-              <tr key={key}>
-                <td className={styles.labelCell}>{LABELS[key] || key}</td>
-                <td className={styles.valueCell}>{formatValue(val, key)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
-  )
+  return <FilterableTable title={title} rows={rows} />
 }

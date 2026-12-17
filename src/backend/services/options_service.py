@@ -4,9 +4,7 @@ from massive import RESTClient
 
 from core.settings import settings
 
-_API_KEY = settings.massive_api_key
-
-_client = RESTClient(_API_KEY)
+_client = RESTClient(settings.massive_api_key)
 _LIMIT = 50
 
 
@@ -17,7 +15,7 @@ class OptionsRateLimitError(Exception):
 def _fetch(
     underlying_ticker: str,
     contract_type: str,
-    strike_price: float | None = None,
+    strike_price: float | None,
 ) -> list[dict]:
     try:
         contracts = list(
@@ -42,6 +40,6 @@ def _fetch(
 
 
 def get_options_chain(symbol: str, strike_price: float | None = None) -> dict:
-    calls = _fetch(symbol, "call", strike_price=strike_price)
-    puts = _fetch(symbol, "put", strike_price=strike_price)
+    calls = _fetch(symbol, "call", strike_price)
+    puts = _fetch(symbol, "put", strike_price)
     return {"symbol": symbol, "calls": calls, "puts": puts}

@@ -14,33 +14,20 @@ func SMA(closes []float64, shortPeriod, longPeriod int) []Trade {
 		return []Trade{}
 	}
 
-	sma := func(i, period int) float64 {
+	// Start at longPeriod so both MAs have a full window for prev and curr.
+	return crossovers(movingAverage(closes, shortPeriod), movingAverage(closes, longPeriod), longPeriod)
+}
+
+// movingAverage returns the simple average of the period bars ending at each
+// index; indices before the first full window are 0.
+func movingAverage(closes []float64, period int) []float64 {
+	out := make([]float64, len(closes))
+	for i := period - 1; i < len(closes); i++ {
 		sum := 0.0
 		for j := i - period + 1; j <= i; j++ {
 			sum += closes[j]
 		}
-		return sum / float64(period)
+		out[i] = sum / float64(period)
 	}
-
-	var trades []Trade
-	inPosition := false
-	buyIdx := 0
-
-	// Start at longPeriod so both MAs have a full window for prev and curr.
-	for i := longPeriod; i < len(closes); i++ {
-		prevShort := sma(i-1, shortPeriod)
-		prevLong := sma(i-1, longPeriod)
-		currShort := sma(i, shortPeriod)
-		currLong := sma(i, longPeriod)
-
-		if !inPosition && prevShort <= prevLong && currShort > currLong {
-			buyIdx = i
-			inPosition = true
-		} else if inPosition && prevShort >= prevLong && currShort < currLong {
-			trades = append(trades, Trade{BuyIdx: buyIdx, SellIdx: i})
-			inPosition = false
-		}
-	}
-
-	return trades
+	return out
 }

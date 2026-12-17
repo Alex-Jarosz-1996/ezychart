@@ -4,20 +4,66 @@ import BacktestChart from './BacktestChart.jsx'
 import TradesTable from './TradesTable.jsx'
 import styles from './BacktestPanel.module.css'
 
-const DEFAULT_SMA = { short_period: 20, long_period: 50 }
-const DEFAULT_RSI = { period: 14, overbought: 70, oversold: 30 }
-const DEFAULT_MACD = { fast_period: 12, slow_period: 26, signal_period: 9 }
-const DEFAULT_VMACD = { fast_period: 12, slow_period: 26, signal_period: 9 }
+// Enough history for the slowest default indicator to warm up several times over.
+const HISTORY_RANGE = '2y'
+const DEFAULT_INVESTMENT = 10_000
+
+const MACD_FIELDS = [
+  { name: 'fast_period',   label: 'Fast',   min: 1, initial: 12 },
+  { name: 'slow_period',   label: 'Slow',   min: 2, initial: 26 },
+  { name: 'signal_period', label: 'Signal', min: 1, initial: 9 },
+]
+
+const STRATEGIES = [
+  { key: 'sma', title: 'SMA Periods', fields: [
+    { name: 'short_period', label: 'Short', min: 1, initial: 20 },
+    { name: 'long_period',  label: 'Long',  min: 2, initial: 50 },
+  ] },
+  { key: 'rsi', title: 'RSI Settings', fields: [
+    { name: 'period',     label: 'Period',     min: 2,           initial: 14 },
+    { name: 'overbought', label: 'Overbought', min: 50, max: 100, initial: 70 },
+    { name: 'oversold',   label: 'Oversold',   min: 0,  max: 50,  initial: 30 },
+  ] },
+  { key: 'macd',  title: 'MACD Periods',  fields: MACD_FIELDS },
+  { key: 'vmacd', title: 'VMACD Periods', fields: MACD_FIELDS },
+]
+
+const INITIAL_PARAMS = Object.fromEntries(STRATEGIES.map(({ key, fields }) => [
+  key,
+  Object.fromEntries(fields.map(({ name, initial }) => [name, initial])),
+]))
+
+function ParamGroup({ title, children }) {
+  return (
+    <div className={styles.fieldGroup}>
+      <span className={styles.label}>{title}</span>
+      <div className={styles.paramRow}>{children}</div>
+    </div>
+  )
+}
+
+function NumberField({ label, value, min, max, onChange }) {
+  return (
+    <label className={styles.paramLabel}>
+      {label}
+      <input
+        className={styles.numInput}
+        type="number"
+        min={min}
+        max={max}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+    </label>
+  )
+}
 
 export default function BacktestPanel({ token }) {
   const [symbol, setSymbol] = useState('')
   const [input, setInput] = useState('')
   const [selectedStrategies, setSelectedStrategies] = useState(['sma'])
-  const [smaParams, setSmaParams] = useState(DEFAULT_SMA)
-  const [rsiParams, setRsiParams] = useState(DEFAULT_RSI)
-  const [macdParams, setMacdParams] = useState(DEFAULT_MACD)
-  const [vmacdParams, setVmacdParams] = useState(DEFAULT_VMACD)
-  const [initialInvestment, setInitialInvestment] = useState(10000)
+  const [params, setParams] = useState(INITIAL_PARAMS)
+  const [initialInvestment, setInitialInvestment] = useState(DEFAULT_INVESTMENT)
   const [priceData, setPriceData] = useState(null)
   const [results, setResults] = useState(null)
   const [buyAndHoldPct, setBuyAndHoldPct] = useState(null)
@@ -31,6 +77,9 @@ export default function BacktestPanel({ token }) {
         : [...prev, strat]
     )
   }
+
+  const setParam = (strategy, name, value) =>
+    setParams((prev) => ({ ...prev, [strategy]: { ...prev[strategy], [name]: value } }))
 
   const handleSearch = (e) => {
     e.preventDefault()
@@ -49,21 +98,15 @@ export default function BacktestPanel({ token }) {
     setError(null)
     setResults(null)
     try {
-      // Fetch 2y of EOD candle data to give strategies enough history
-      const chart = await getCandlestickChart(symbol, token, '2y')
+      const chart = await getCandlestickChart(symbol, token, HISTORY_RANGE)
       const prices = [...chart.data]
         .sort((a, b) => a.date.localeCompare(b.date))
         .map((p) => ({ date: p.date, close: p.close, volume: p.volume ?? 0 }))
 
       setPriceData(prices)
 
-      const params = {}
-      if (selectedStrategies.includes('sma')) params.sma = smaParams
-      if (selectedStrategies.includes('rsi')) params.rsi = rsiParams
-      if (selectedStrategies.includes('macd')) params.macd = macdParams
-      if (selectedStrategies.includes('vmacd')) params.vmacd = vmacdParams
-
-      const resp = await runBacktest(prices, selectedStrategies, params, token)
+      const selectedParams = Object.fromEntries(selectedStrategies.map((key) => [key, params[key]]))
+      const resp = await runBacktest(prices, selectedStrategies, selectedParams, token)
       setResults(resp.results)
       setBuyAndHoldPct(resp.buy_and_hold_pct ?? null)
     } catch (e) {
@@ -75,7 +118,6 @@ export default function BacktestPanel({ token }) {
 
   return (
     <div className={styles.panel}>
-      {/* Symbol search */}
       <form className={styles.searchRow} onSubmit={handleSearch}>
         <input
           className={styles.input}
@@ -92,11 +134,10 @@ export default function BacktestPanel({ token }) {
         <div className={styles.config}>
           <span className={styles.ticker}>{symbol}</span>
 
-          {/* Strategy selector */}
           <div className={styles.fieldGroup}>
             <span className={styles.label}>Strategies</span>
             <div className={styles.checkRow}>
-              {['sma', 'rsi', 'macd', 'vmacd'].map((strat) => (
+              {STRATEGIES.map(({ key: strat }) => (
                 <label key={strat} className={styles.checkLabel}>
                   <input
                     type="checkbox"
@@ -109,145 +150,24 @@ export default function BacktestPanel({ token }) {
             </div>
           </div>
 
-          {/* SMA params */}
-          {selectedStrategies.includes('sma') && (
-            <div className={styles.fieldGroup}>
-              <span className={styles.label}>SMA Periods</span>
-              <div className={styles.paramRow}>
-                <label className={styles.paramLabel}>
-                  Short
-                  <input
-                    className={styles.numInput}
-                    type="number"
-                    min={1}
-                    value={smaParams.short_period}
-                    onChange={(e) => setSmaParams((p) => ({ ...p, short_period: Number(e.target.value) }))}
-                  />
-                </label>
-                <label className={styles.paramLabel}>
-                  Long
-                  <input
-                    className={styles.numInput}
-                    type="number"
-                    min={2}
-                    value={smaParams.long_period}
-                    onChange={(e) => setSmaParams((p) => ({ ...p, long_period: Number(e.target.value) }))}
-                  />
-                </label>
-              </div>
-            </div>
-          )}
-
-          {/* RSI params */}
-          {selectedStrategies.includes('rsi') && (
-            <div className={styles.fieldGroup}>
-              <span className={styles.label}>RSI Settings</span>
-              <div className={styles.paramRow}>
-                <label className={styles.paramLabel}>
-                  Period
-                  <input
-                    className={styles.numInput}
-                    type="number"
-                    min={2}
-                    value={rsiParams.period}
-                    onChange={(e) => setRsiParams((p) => ({ ...p, period: Number(e.target.value) }))}
-                  />
-                </label>
-                <label className={styles.paramLabel}>
-                  Overbought
-                  <input
-                    className={styles.numInput}
-                    type="number"
-                    min={50}
-                    max={100}
-                    value={rsiParams.overbought}
-                    onChange={(e) => setRsiParams((p) => ({ ...p, overbought: Number(e.target.value) }))}
-                  />
-                </label>
-                <label className={styles.paramLabel}>
-                  Oversold
-                  <input
-                    className={styles.numInput}
-                    type="number"
-                    min={0}
-                    max={50}
-                    value={rsiParams.oversold}
-                    onChange={(e) => setRsiParams((p) => ({ ...p, oversold: Number(e.target.value) }))}
-                  />
-                </label>
-              </div>
-            </div>
-          )}
-
-          {/* MACD params */}
-          {selectedStrategies.includes('macd') && (
-            <div className={styles.fieldGroup}>
-              <span className={styles.label}>MACD Periods</span>
-              <div className={styles.paramRow}>
-                <label className={styles.paramLabel}>
-                  Fast
-                  <input className={styles.numInput} type="number" min={1}
-                    value={macdParams.fast_period}
-                    onChange={(e) => setMacdParams((p) => ({ ...p, fast_period: Number(e.target.value) }))} />
-                </label>
-                <label className={styles.paramLabel}>
-                  Slow
-                  <input className={styles.numInput} type="number" min={2}
-                    value={macdParams.slow_period}
-                    onChange={(e) => setMacdParams((p) => ({ ...p, slow_period: Number(e.target.value) }))} />
-                </label>
-                <label className={styles.paramLabel}>
-                  Signal
-                  <input className={styles.numInput} type="number" min={1}
-                    value={macdParams.signal_period}
-                    onChange={(e) => setMacdParams((p) => ({ ...p, signal_period: Number(e.target.value) }))} />
-                </label>
-              </div>
-            </div>
-          )}
-
-          {/* VMACD params */}
-          {selectedStrategies.includes('vmacd') && (
-            <div className={styles.fieldGroup}>
-              <span className={styles.label}>VMACD Periods</span>
-              <div className={styles.paramRow}>
-                <label className={styles.paramLabel}>
-                  Fast
-                  <input className={styles.numInput} type="number" min={1}
-                    value={vmacdParams.fast_period}
-                    onChange={(e) => setVmacdParams((p) => ({ ...p, fast_period: Number(e.target.value) }))} />
-                </label>
-                <label className={styles.paramLabel}>
-                  Slow
-                  <input className={styles.numInput} type="number" min={2}
-                    value={vmacdParams.slow_period}
-                    onChange={(e) => setVmacdParams((p) => ({ ...p, slow_period: Number(e.target.value) }))} />
-                </label>
-                <label className={styles.paramLabel}>
-                  Signal
-                  <input className={styles.numInput} type="number" min={1}
-                    value={vmacdParams.signal_period}
-                    onChange={(e) => setVmacdParams((p) => ({ ...p, signal_period: Number(e.target.value) }))} />
-                </label>
-              </div>
-            </div>
-          )}
-
-          <div className={styles.fieldGroup}>
-            <span className={styles.label}>Initial Investment</span>
-            <div className={styles.paramRow}>
-              <label className={styles.paramLabel}>
-                Amount ($)
-                <input
-                  className={styles.numInput}
-                  type="number"
-                  min={1}
-                  value={initialInvestment}
-                  onChange={(e) => setInitialInvestment(Number(e.target.value))}
+          {STRATEGIES.filter(({ key }) => selectedStrategies.includes(key)).map(({ key, title, fields }) => (
+            <ParamGroup key={key} title={title}>
+              {fields.map(({ name, label, min, max }) => (
+                <NumberField
+                  key={name}
+                  label={label}
+                  min={min}
+                  max={max}
+                  value={params[key][name]}
+                  onChange={(value) => setParam(key, name, value)}
                 />
-              </label>
-            </div>
-          </div>
+              ))}
+            </ParamGroup>
+          ))}
+
+          <ParamGroup title="Initial Investment">
+            <NumberField label="Amount ($)" min={1} value={initialInvestment} onChange={setInitialInvestment} />
+          </ParamGroup>
 
           <button className={styles.runBtn} onClick={handleRun} disabled={loading}>
             {loading ? 'Running…' : 'Run Backtest'}

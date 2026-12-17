@@ -14,8 +14,17 @@ import LoginPage from './pages/LoginPage.jsx'
 import ResearchPanel from './components/Research/ResearchPanel.jsx'
 import BacktestPanel from './components/Backtest/BacktestPanel.jsx'
 import { SkeletonQuoteCard, SkeletonMetricsGroup } from './components/Skeleton.jsx'
+import { usePersistedState } from './hooks/usePersistedState.js'
 
 const MAX_COMPARE = 10
+
+const TABS = [
+  { key: 'single', label: 'Ticker' },
+  { key: 'compare', label: 'Compare' },
+  { key: 'chart', label: 'Chart' },
+  { key: 'options', label: 'Options' },
+  { key: 'backtest', label: 'Backtest' },
+]
 
 const GROUP_LABELS = {
   valuation: 'Valuation',
@@ -58,9 +67,8 @@ export default function App() {
   }
 
   const handle401 = () => {
-    localStorage.removeItem(TOKEN_KEY)
     setSessionExpired(true)
-    setToken(null)
+    handleLogout()
   }
 
   const [tab, setTab] = useState('single')
@@ -79,15 +87,8 @@ export default function App() {
   const [chartSymbol, setChartSymbol] = useState(null)
   const [optionsSymbol, setOptionsSymbol] = useState(null)
 
-  const [compareTickers, setCompareTickers] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [] }
-    catch { return [] }
-  })
+  const [compareTickers, setCompareTickers] = usePersistedState(STORAGE_KEY, [])
   const [compareData, setCompareData] = useState({})
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(compareTickers))
-  }, [compareTickers])
 
   useEffect(() => {
     if (token) {
@@ -158,7 +159,7 @@ export default function App() {
           className={styles.tabIndicator}
           style={{ width: indicator.width, transform: `translateX(${indicator.left}px)` }}
         />
-        {[['single', 'Ticker'], ['compare', 'Compare'], ['chart', 'Chart'], ['options', 'Options'], ['backtest', 'Backtest']].map(([key, label]) => (
+        {TABS.map(({ key, label }) => (
           <button
             key={key}
             ref={el => { tabRefs.current[key] = el }}

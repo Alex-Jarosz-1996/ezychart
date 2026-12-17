@@ -8,7 +8,7 @@ from core.dependencies import get_current_user
 from core.limiter import limiter
 
 logger = logging.getLogger("frontend")
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", dependencies=[Depends(get_current_user)])
 
 _LEVEL_MAP = {"info": logging.INFO, "warn": logging.WARNING, "error": logging.ERROR}
 
@@ -48,7 +48,7 @@ class _LogEntry(BaseModel):
 
 @router.post("/log", status_code=204)
 @limiter.limit("60/minute")
-async def receive_log(request: Request, body: _LogEntry, _=Depends(get_current_user)):
+async def receive_log(request: Request, body: _LogEntry):
     """Accept structured log events from the frontend.
 
     Caller context is nested under a single ``context`` field rather than spread

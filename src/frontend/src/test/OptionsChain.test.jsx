@@ -81,8 +81,12 @@ test('passes strike price to API when filter is applied', async () => {
 
   await waitFor(() => expect(spy).toHaveBeenCalledWith('AAPL', 'tok', null))
 
-  fireEvent.change(screen.getByPlaceholderText(/strike price/i), { target: { value: '270' } })
-  fireEvent.submit(screen.getByPlaceholderText(/strike price/i).closest('form'))
+  // Wait for the input itself, not just the request: it only renders once the
+  // response has resolved and been committed, which can land a tick after the
+  // call. Under a loaded test run the synchronous getBy* lost that race.
+  const strikeInput = await screen.findByPlaceholderText(/strike price/i)
+  fireEvent.change(strikeInput, { target: { value: '270' } })
+  fireEvent.submit(strikeInput.closest('form'))
 
   await waitFor(() => expect(spy).toHaveBeenCalledWith('AAPL', 'tok', 270))
 })

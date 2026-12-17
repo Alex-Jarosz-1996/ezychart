@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { createChart, CandlestickSeries, HistogramSeries } from 'lightweight-charts'
 
+const UP_COLOR = '#22c55e'
+const DOWN_COLOR = '#ef4444'
+const UP_VOLUME_COLOR = 'rgba(34,197,94,0.3)'
+const DOWN_VOLUME_COLOR = 'rgba(239,68,68,0.3)'
+const TOOLTIP_WIDTH = 140
+const TOOLTIP_OFFSET = 15
+const TOOLTIP_RISE = 60
+
 export default function CandlestickChart({ data }) {
   const containerRef = useRef(null)
   const [tooltip, setTooltip] = useState(null)
@@ -23,11 +31,11 @@ export default function CandlestickChart({ data }) {
     })
 
     const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: '#22c55e',
-      downColor: '#ef4444',
+      upColor: UP_COLOR,
+      downColor: DOWN_COLOR,
       borderVisible: false,
-      wickUpColor: '#22c55e',
-      wickDownColor: '#ef4444',
+      wickUpColor: UP_COLOR,
+      wickDownColor: DOWN_COLOR,
     })
 
     candleSeries.setData(
@@ -45,7 +53,7 @@ export default function CandlestickChart({ data }) {
       data.map((d) => ({
         time: d.date,
         value: d.volume,
-        color: d.close >= d.open ? 'rgba(34,197,94,0.3)' : 'rgba(239,68,68,0.3)',
+        color: d.close >= d.open ? UP_VOLUME_COLOR : DOWN_VOLUME_COLOR,
       }))
     )
 
@@ -57,19 +65,22 @@ export default function CandlestickChart({ data }) {
         return
       }
       const candle = param.seriesData.get(candleSeries)
-      const vol = param.seriesData.get(volumeSeries)
+      const volume = param.seriesData.get(volumeSeries)
       if (!candle) { setTooltip(null); return }
 
-      const cw = containerRef.current?.clientWidth ?? 0
-      const tw = 140
-      const x = param.point.x + 15 + tw > cw ? param.point.x - tw - 15 : param.point.x + 15
+      // Flip to the left of the cursor when the tooltip would overflow the chart.
+      const containerWidth = containerRef.current?.clientWidth ?? 0
+      const { x: cursorX, y: cursorY } = param.point
+      const x = cursorX + TOOLTIP_OFFSET + TOOLTIP_WIDTH > containerWidth
+        ? cursorX - TOOLTIP_WIDTH - TOOLTIP_OFFSET
+        : cursorX + TOOLTIP_OFFSET
 
       setTooltip({
         x,
-        y: Math.max(0, param.point.y - 60),
+        y: Math.max(0, cursorY - TOOLTIP_RISE),
         time: String(param.time),
         price: candle.close,
-        volume: vol?.value,
+        volume: volume?.value,
       })
     }
 

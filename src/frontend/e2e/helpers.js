@@ -1,0 +1,45 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
+/** localStorage key the app stores its JWT under (see src/constants.js). */
+export const TOKEN_KEY = 'finnhub_token'
+
+/** Where the shared, already-authenticated session is stored. */
+export const AUTH_STATE = path.resolve(import.meta.dirname, '.auth/user.json')
+
+/** The .env the stack itself is configured from. Gitignored, never committed. */
+const BACKEND_ENV = path.resolve(import.meta.dirname, '../../backend/.env')
+
+/**
+ * The app's shared password.
+ *
+ * CI supplies it as E2E_PASSWORD from a repository secret. Locally it is read
+ * from src/backend/.env, so `npm run e2e` works with no preamble — that file is
+ * already the single source of truth for the running stack, and is gitignored.
+ * The value is never written into the repository from either path.
+ */
+function resolvePassword() {
+  if (process.env.E2E_PASSWORD) return process.env.E2E_PASSWORD
+
+  try {
+    const match = fs.readFileSync(BACKEND_ENV, 'utf8').match(/^APP_PASSWORD=(.*)$/m)
+    if (match) return match[1].trim()
+  } catch {
+    // Fall through to the error below with actionable instructions.
+  }
+  return ''
+}
+
+export const PASSWORD = resolvePassword()
+
+if (!PASSWORD) {
+  throw new Error(
+    'Could not determine the app password.\n' +
+      `Expected APP_PASSWORD in ${BACKEND_ENV}, or E2E_PASSWORD in the environment.`,
+  )
+}
+
+/** Switch to one of the app's top-level tabs. */
+export async function openTab(page, label) {
+  await page.getByRole('button', { name: label, exact: true }).click()
+}

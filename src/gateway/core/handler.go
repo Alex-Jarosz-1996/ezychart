@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -95,14 +95,12 @@ func (g *Gateway) HandleAPI(w http.ResponseWriter, r *http.Request) {
 // whichever ceiling was actually hit.
 func writeQuotaExhausted(w http.ResponseWriter, api string, q ApiQuota, d QuotaDecision) {
 	message, used, limit := "quota exhausted", d.RealUsed, q.Limit
-	if d.DeniedBy == "frontdoor" {
+	if d.DeniedBy == FrontDoorLimit {
 		message, used, limit = "front door quota exhausted", d.FrontDoorUsed, q.FrontDoorLimit
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Retry-After", fmt.Sprintf("%d", int(q.Window.Seconds())))
-	w.WriteHeader(http.StatusTooManyRequests)
-	json.NewEncoder(w).Encode(map[string]any{
+	w.Header().Set("Retry-After", strconv.Itoa(int(q.Window.Seconds())))
+	WriteJSON(w, http.StatusTooManyRequests, map[string]any{
 		"error":  message,
 		"api":    api,
 		"used":   used,
@@ -113,9 +111,19 @@ func writeQuotaExhausted(w http.ResponseWriter, api string, q ApiQuota, d QuotaD
 
 // HandleQuotaStatus serves GET /api/quota/status directly from Redis data.
 func (g *Gateway) HandleQuotaStatus(w http.ResponseWriter, r *http.Request) {
-	status := g.Store.AllQuotaStatus(r.Context())
+	WriteJSON(w, http.StatusOK, g.Store.AllQuotaStatus(r.Context()))
+}
+
+// WriteJSON sends v as a JSON response with the given status code.
+func WriteJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(status)
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+// WriteJSONError sends the gateway's standard {"error": message} body.
+func WriteJSONError(w http.ResponseWriter, status int, message string) {
+	WriteJSON(w, status, map[string]string{"error": message})
 }
 
 // responseHeaderTimeout bounds how long the gateway waits for an upstream to
@@ -153,9 +161,7 @@ func NewBacktestProxy(target *url.URL) *httputil.ReverseProxy {
 	proxy.Transport = newProxyTransport()
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		slog.Error("backtest proxy error", "path", r.URL.Path, "error", err)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		json.NewEncoder(w).Encode(map[string]string{"error": "backtest service unavailable"})
+		WriteJSONError(w, http.StatusBadGateway, "backtest service unavailable")
 	}
 	return proxy
 }
@@ -214,9 +220,7 @@ func NewProxy(target *url.URL, db *Store) *httputil.ReverseProxy {
 			}
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		json.NewEncoder(w).Encode(map[string]string{"error": "upstream unavailable"})
+		WriteJSONError(w, http.StatusBadGateway, "upstream unavailable")
 	}
 
 	return proxy

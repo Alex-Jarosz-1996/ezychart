@@ -1,6 +1,6 @@
 module gateway
 
-go 1.26.2
+go 1.26.9
 
 require (
 	github.com/alicebob/miniredis/v2 v2.37.0 // indirect

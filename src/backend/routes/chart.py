@@ -1,56 +1,46 @@
-import logging
-
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from core.dependencies import get_current_user
 from core.limiter import limiter
+from core.params import Symbol
 from models.chart import CandleResponse, EODResponse, IntradayResponse
 from services import chart_service
 
-logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api/chart", dependencies=[Depends(get_current_user)])
 
-_VALID_RANGES = {"1w", "1m", "3m", "6m", "1y", "2y", "max"}
-_VALID_INTERVALS = {"minute", "hour"}
+_DEFAULT_INTERVAL = "minute"
+_VALID_INTERVALS = {_DEFAULT_INTERVAL, "hour"}
 
 
-@router.get("/chart/eod/{symbol}", response_model=EODResponse)
+def _valid_range(rng: str) -> str:
+    return rng if rng in chart_service.RANGE_TO_DAYS else chart_service.DEFAULT_RANGE
+
+
+@router.get("/eod/{symbol}", response_model=EODResponse)
 @limiter.limit("30/minute")
 def get_eod_chart(
     request: Request,
-    symbol: str = Path(..., pattern=r"^[A-Za-z.]{1,10}$"),
-    rng: str = Query(default="1y"),
-    _=Depends(get_current_user),
+    symbol: Symbol,
+    rng: str = Query(default=chart_service.DEFAULT_RANGE),
 ):
-    if rng not in _VALID_RANGES:
-        rng = "1y"
-    result = chart_service.get_eod(symbol, rng)
-    return EODResponse(**result)
+    return EODResponse(**chart_service.get_eod(symbol, _valid_range(rng)))
 
 
-@router.get("/chart/eod-candle/{symbol}", response_model=CandleResponse)
+@router.get("/eod-candle/{symbol}", response_model=CandleResponse)
 @limiter.limit("30/minute")
 def get_eod_candle_chart(
     request: Request,
-    symbol: str = Path(..., pattern=r"^[A-Za-z.]{1,10}$"),
-    rng: str = Query(default="1y"),
-    _=Depends(get_current_user),
+    symbol: Symbol,
+    rng: str = Query(default=chart_service.DEFAULT_RANGE),
 ):
-    if rng not in _VALID_RANGES:
-        rng = "1y"
-    result = chart_service.get_eod_candle(symbol, rng)
-    return CandleResponse(**result)
+    return CandleResponse(**chart_service.get_eod_candle(symbol, _valid_range(rng)))
 
 
-@router.get("/chart/intraday/{symbol}", response_model=IntradayResponse)
+@router.get("/intraday/{symbol}", response_model=IntradayResponse)
 @limiter.limit("30/minute")
 def get_intraday_chart(
-    request: Request,
-    symbol: str = Path(..., pattern=r"^[A-Za-z.]{1,10}$"),
-    interval: str = Query(default="minute"),
-    _=Depends(get_current_user),
+    request: Request, symbol: Symbol, interval: str = Query(default=_DEFAULT_INTERVAL)
 ):
     if interval not in _VALID_INTERVALS:
-        interval = "minute"
-    result = chart_service.get_intraday(symbol, interval)
-    return IntradayResponse(**result)
+        interval = _DEFAULT_INTERVAL
+    return IntradayResponse(**chart_service.get_intraday(symbol, interval))

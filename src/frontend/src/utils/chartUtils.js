@@ -17,3 +17,16 @@ export function niceScale(dataMin, dataMax, targetTicks = 10) {
   }
   return { min, max, ticks }
 }
+
+export const CHART_MARGIN = { top: 4, right: 16, left: 0, bottom: 0 }
+export const Y_AXIS_WIDTH = 60
+export const AXIS_TICK_STYLE = { fontSize: 11, fill: 'var(--text-secondary)' }
+export const TOOLTIP_CONTENT_STYLE = {
+  background: 'var(--bg-card)',
+  border: '1px solid var(--border)',
+  borderRadius: 8,
+  fontSize: 12,
+}
+
+export const formatWholeDollars = (value) => `$${value.toFixed(0)}`
+export const formatDollars = (value) => `$${Number(value).toFixed(2)}`

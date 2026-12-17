@@ -1,6 +1,9 @@
 package core
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // ApiQuota defines the rate limits for a single external API.
 // Limit is the hard ceiling imposed by the API provider.
@@ -42,7 +45,7 @@ var routeRules = []struct {
 	{"/api/quote/", RouteRule{API: "finnhub", CacheTTL: 15 * time.Minute}},
 	{"/api/financials/", RouteRule{API: "finnhub", CacheTTL: 15 * time.Minute}},
 	{"/api/backtest/", RouteRule{API: "", CacheTTL: 0}}, // Backtest: pure compute, no quota, no cache
-	{"/api/chat", RouteRule{API: "", CacheTTL: 0}},      // AI chat: no quota (Gemini free tier is generous), no cache (responses are dynamic)
+	{"/api/chat", RouteRule{API: "", CacheTTL: 0}},      // AI chat: no quota tracked, no cache (responses are dynamic)
 	{"/api/auth/", RouteRule{API: "", CacheTTL: 0}},     // Auth: no quota, no cache
 }
 
@@ -50,11 +53,7 @@ var routeRules = []struct {
 // matching rule was found.
 func RuleFor(path string) (RouteRule, bool) {
 	for _, entry := range routeRules {
-		if len(path) >= len(entry.prefix) && path[:len(entry.prefix)] == entry.prefix {
-			return entry.rule, true
-		}
-		// exact match (e.g. /api/chat has no trailing slash)
-		if path == entry.prefix {
+		if strings.HasPrefix(path, entry.prefix) {
 			return entry.rule, true
 		}
 	}

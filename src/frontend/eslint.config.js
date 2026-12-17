@@ -68,4 +68,11 @@ export default [
     files: ['*.config.js'],
     languageOptions: { globals: { ...globals.node } },
   },
+
+  // Playwright specs drive a browser but the test code itself runs in Node —
+  // it reads process.env for the app password and base URL.
+  {
+    files: ['e2e/**/*.js'],
+    languageOptions: { globals: { ...globals.node } },
+  },
 ]

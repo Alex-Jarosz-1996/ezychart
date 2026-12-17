@@ -10,16 +10,12 @@ from models.ai import ChatRequest
 from services import ai_service
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", dependencies=[Depends(get_current_user)])
 
 
 @router.post("/chat")
 @limiter.limit("10/minute")
-async def post_chat(
-    request: Request,
-    body: ChatRequest,
-    _=Depends(get_current_user),
-):
+async def post_chat(request: Request, body: ChatRequest):
     history = [{"role": m.role, "content": m.content} for m in body.history]
 
     async def event_stream():

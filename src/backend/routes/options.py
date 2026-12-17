@@ -1,24 +1,24 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from core.dependencies import get_current_user
 from core.limiter import limiter
+from core.params import Symbol
 from models.options import OptionsChainResponse
 from services import options_service
 from services.options_service import OptionsRateLimitError
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", dependencies=[Depends(get_current_user)])
 
 
 @router.get("/options/{symbol}", response_model=OptionsChainResponse)
 @limiter.limit("30/minute")
 def get_options_chain(
     request: Request,
-    symbol: str = Path(..., pattern=r"^[A-Za-z.]{1,10}$"),
+    symbol: Symbol,
     strike_price: float | None = Query(None, gt=0),
-    _=Depends(get_current_user),
 ):
     try:
         data = options_service.get_options_chain(

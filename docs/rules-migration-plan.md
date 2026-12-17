@@ -1,0 +1,174 @@
+# Rules migration plan
+
+Applies `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md` (backend, frontend, go, python,
+react, testing, security) to EzyChart, **including the "new project" migrations**, without
+changing what the app does for its user.
+
+Status: commit-hook fix done and staged; Phase 0 waits on the commit of the staged work.
+
+## Decisions (agreed 2026-12-17)
+
+| # | Decision | Choice |
+|---|---|---|
+| 1 | Existing staged work | Commit it to `main` first; the migration happens on branch `rules-migration`, one commit per phase |
+| 2 | `/api/mcp/*` endpoints | **Remove.** The frontend never calls them, and today they let any logged-in caller run any FMP tool on the server's key |
+| 3 | Token lifetime | **Keep 24 h** (same login experience); add `iss`/`aud`/`exp` validation everywhere |
+| 4 | Existing tests | Change only what a migration forces (renames, imports, cookie auth). Never weaken an assertion. New tests follow `testing.md` |
+| 5 | Order | Backend (1–3), then auth (4), then frontend (5–6), then CI (7), then full verification (8) |
+
+## Commit-hook failure (fixed 2026-12-17)
+
+**Fix applied:** the eslint and vitest hooks now run `scripts/frontend-npm.sh`. If npm isn't
+on PATH, the script loads nvm with `--no-use` and selects the version in
+`src/frontend/.nvmrc` (24). `--no-use` matters because this machine's nvm (0.33.8) resolves
+its `lts/*` default to N/A, which makes a plain `. nvm.sh` fail. When npm is already on PATH,
+the script uses it unchanged. Verified: with npm removed from PATH, all nine hooks pass on the
+staged files.
+
+The original diagnosis follows.
+
+`pre-commit run` against the staged files:
+
+| Hook | Result |
+|---|---|
+| gitleaks, ruff, ruff-format, mypy, pytest, go test ×2 | Pass |
+| eslint (frontend), vitest (frontend) | **Fail: `npm: command not found` (exit 127)** |
+
+**Cause:** Node comes from nvm (`~/.nvm`, v20.17.0 and v24.24.0, default `lts/*`), and nvm is
+loaded only in `~/.bashrc`. Hooks run as `bash -c '…'`, a non-interactive shell, so they
+only see Node if the program that ran `git commit` already had it on PATH. A commit from an
+IDE, a GUI or this app doesn't. The frontend code itself passes: lint, 154 tests and the
+build are green in a `node:20` container.
+
+**Recommended fix:**
+1. Make the two npm hooks load nvm when npm isn't already on PATH (a no-op on machines
+   that have Node on PATH anyway):
+   `bash -c 'command -v npm >/dev/null || . "${NVM_DIR:-$HOME/.nvm}/nvm.sh"; cd src/frontend && npm run lint --silent'`
+2. Add `src/frontend/.nvmrc` with `24` so local, CI and Docker agree on one version.
+
+**Related finding:** CI (`node-version: '20'`) and `src/frontend/Dockerfile` (`node:20-alpine`)
+use Node 20, which reached end-of-life in April 2026. Move both to Node 24 LTS together with
+the `.nvmrc` (done in Phase 7, or now alongside the hook fix if preferred).
+
+**Temporary workaround** (safe today, since the frontend suite was verified separately):
+`SKIP=eslint-frontend,vitest-frontend git commit …`
+
+Also: `src/backend/venv/bin/*` entry-point scripts point at the old `backend/` path, so
+`venv/bin/pytest` fails even though `venv/bin/python -m pytest` (what the hooks use) works.
+Phase 1 replaces the venv with `uv`.
+
+## Baseline (2026-12-17, before any change)
+
+| Service | Result |
+|---|---|
+| Backend | ruff and mypy clean; 108 tests pass; coverage 82.9% (floor 80%) |
+| Frontend | lint clean; 154 tests in 15 files pass; build OK (one 901 KB chunk) |
+| Backtest | `go vet` clean; `go test -race` passes |
+| Gateway | `go vet` clean; `go test -race` passes |
+
+Every phase must keep these green, with no assertion weakened.
+
+## Phases
+
+### Phase 0: Safety net
+- Commit the staged work (after the hook fix), then branch `rules-migration`.
+- **Check:** clean tree on the branch; `pre-commit run --all-files` passes.
+
+### Phase 1: Python backend
+Migrations: `uv` with a single `pyproject.toml` (absorbs `mypy.ini`, `ruff.toml`,
+`requirements*.txt`) plus a committed `uv.lock`; the `app/` package layout with absolute
+`app.` imports; `mypy --strict`; ruff `S` rules. Update the Dockerfile, CI and hooks to match.
+
+Fixes:
+- Services raise domain errors instead of `HTTPException` (`chart_service`). One handler maps errors to status codes with one error body.
+- Translate Finnhub/Massive rate-limit errors by type, not by searching the text for `"429"`.
+- Create one shared `httpx.AsyncClient` in the lifespan; `ai_service` currently builds one per request.
+- Pass settings in through `Depends`, not read at module import (headers, API keys, clients).
+- Add a `response_model` to `/chat`, `/log` and `/health`; move `_LogEntry` to `models/`.
+- Put the request id in every log line through a contextvar.
+- AI chat: validate model tool calls against an allowlist before running them; parse their arguments into a model.
+- Remove `/api/mcp/*` (decision 2); keep `mcp_service.call_tool` for the chat, without mutating its arguments.
+- Turn off `/docs` and `/openapi.json` in production.
+
+**Tests:**
+- Normal: all 108 existing tests pass.
+- Edge: an unknown tool name from the model is refused; the request id appears in handler logs.
+- Failure: a provider rate-limit error maps to 429 and a network failure to 503, each with the single error body.
+- Verified by: pytest (unit tests with respx for httpx), `mypy --strict`, `docker compose build backend`.
+
+### Phase 2: Backtest service (Go)
+Migrations: `cmd/backtest/main.go` plus `internal/{config,routes,middleware,strategy}`;
+`log` → `slog`; `golangci-lint` with `gosec`; tests kept beside the code.
+
+Fixes:
+- Pass the JWT secret and config in from `main`; no global variables.
+- `clientIP` trusts only `X-Real-IP`, which nginx sets, not a client-supplied `X-Forwarded-For`.
+- Handle `json.Encode` errors; return wrapped errors.
+- Fail fast on a missing `REDIS_URL` in production config.
+
+**Tests:**
+- Normal: before the move, capture golden responses for each strategy (and a combination). They must match afterwards byte for byte.
+- Edge: every boundary on the parameter ranges.
+- Failure: a bad token gives 401 and the rate limit gives 429; a spoofed `X-Forwarded-For` doesn't escape the limit.
+- Verified by: `go test -race ./...` and `golangci-lint run`.
+
+### Phase 3: Gateway (Go)
+Migrations: `cmd/gateway/main.go` plus `internal/{config,routes,middleware,cache,quota,proxy}`
+(the `core` package is split up); move `tests/*_test.go` beside the code they test.
+
+Fixes:
+- Generate request ids with `crypto/rand`.
+- Set `WriteTimeout`, and extend the deadline per request for `/api/chat` with `http.ResponseController`, so streams still work.
+- Stop silently dropping Redis errors in quota status; pass the secret in, not as a global.
+
+**Tests:**
+- Normal: all existing gateway tests pass after the move.
+- Edge: a streamed chat response lasts longer than `WriteTimeout`; a cache hit still requires auth.
+- Failure: Redis down still lets requests through (fail open), logged once.
+- Verified by: `go test -race ./...` and `golangci-lint run`.
+
+### Phase 4: Cookie auth across all services
+- Login sets a `__Host-` httpOnly, `Secure`, `SameSite=Strict` cookie (24 h, decision 3).
+- Add `POST /api/auth/logout` (clears the cookie) and `GET /api/auth/session` (is the user logged in?).
+- Add CSRF protection with a double-submit token on every non-GET request.
+- The gateway, backtest and backend read the cookie and validate the JWT algorithm, `exp`, `iss` and `aud`.
+- Lock out repeated failed logins; log successful and failed logins with the request id.
+- The frontend's logger stops reading `localStorage`.
+
+**Tests:**
+- Written first; they must fail before the change.
+- Every protected endpoint rejects a missing cookie, an expired token, a wrong `aud` and a missing CSRF token.
+- Lockout starts after N failures and resets after the window.
+- Logout clears the session.
+- Playwright `auth.spec.js` covers login, logout and session expiry.
+
+### Phase 5: TypeScript + React 19
+- Strict TypeScript with no `any`; `.jsx`/`.js` → `.tsx`/`.ts`.
+- React 18 → 19 with the React Compiler; remove manual `useMemo`/`useCallback`.
+- **Check:** `tsc --noEmit`, lint, all 154 tests, build.
+
+### Phase 6: Frontend architecture
+- Organise by feature: `features/{quote,compare,chart,options,backtest,research,auth}`, plus `pages/`, `api/`, `components/`, `hooks/`, `utils/` and `constants/`.
+- TanStack Router: tab, symbol, chart range and compare list live in the URL.
+- TanStack Query: replace `useEffect` fetching; query keys include every parameter.
+- React Hook Form + Zod for login and backtest parameters.
+- An error boundary per feature; lazy-loaded routes.
+- Design tokens replace hard-coded hex colours; stable list keys instead of indexes.
+- Accessibility: labels, gains and losses shown with a sign as well as colour, keyboard focus.
+- **Tests:**
+  - Normal: existing behaviour tests pass, with mechanical updates only.
+  - Edge: a deep link such as `/chart/AAPL?range=6m` loads directly; the compare list survives a reload.
+  - Failure: each view shows its loading, empty and error states.
+  - Verified by: Vitest + MSW for new tests, the Playwright suite, and a build with the bundle split into chunks.
+
+### Phase 7: CI and supply chain
+- Pin every action to a commit SHA; set least-privilege `permissions:`; Node 20 → 24.
+- Add Semgrep `p/owasp-top-ten`, gitleaks, trivy (Dockerfiles), zizmor (workflows), eslint security rules plus `react/no-danger`, `golangci-lint` with `gosec`, and `go test -race`.
+- Extend Dependabot to every ecosystem.
+- Run the frontend container on a non-root nginx image.
+- **Check:** CI green on the branch.
+
+### Phase 8: Full verification
+- Run the whole Playwright suite against `docker compose up` with the real `.env` (uses some API quota).
+- Do a manual walkthrough of every tab.
+- AI chat is excluded until its retired `OPENROUTER_MODEL` is replaced.

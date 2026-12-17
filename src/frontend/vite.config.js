@@ -9,6 +9,9 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    // Playwright specs live in e2e/ and must not be collected by vitest:
+    // its default include pattern matches *.spec.js anywhere.
+    exclude: ['node_modules/**', 'dist/**', 'e2e/**'],
     environment: 'happy-dom',
     setupFiles: './src/test/setup.js',
     coverage: {
@@ -29,10 +32,10 @@ export default defineConfig({
       // Raise them as the untested areas (App, Backtest/*, Research, api.js)
       // gain cover.
       thresholds: {
-        statements: 53,
-        branches: 50,
-        functions: 46,
-        lines: 53,
+        statements: 65,
+        branches: 61,
+        functions: 59,
+        lines: 66,
       },
     },
   },

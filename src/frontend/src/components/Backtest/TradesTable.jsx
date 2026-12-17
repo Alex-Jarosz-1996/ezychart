@@ -1,3 +1,4 @@
+import { formatIsoDate } from '../../utils/format.js'
 import styles from './TradesTable.module.css'
 
 function exportCSV(label, trades, compoundPct, buyAndHoldPct) {
@@ -17,13 +18,6 @@ function exportCSV(label, trades, compoundPct, buyAndHoldPct) {
 }
 
 const STRATEGY_LABELS = { sma: 'SMA Crossover', rsi: 'RSI', macd: 'MACD', vmacd: 'VMACD', combined: 'Combined' }
-
-function fmtDate(dateStr) {
-  const [y, m, d] = dateStr.split('-').map(Number)
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', year: 'numeric',
-  })
-}
 
 function fmtPct(n) {
   const sign = n >= 0 ? '+' : ''
@@ -91,9 +85,9 @@ export default function TradesTable({ results, initialInvestment = 10_000, buyAn
                   <tbody>
                     {trades.map((tr, i) => (
                       <tr key={i}>
-                        <td>{fmtDate(tr.buy_date)}</td>
+                        <td>{formatIsoDate(tr.buy_date)}</td>
                         <td>${tr.buy_price.toFixed(2)}</td>
-                        <td>{fmtDate(tr.sell_date)}</td>
+                        <td>{formatIsoDate(tr.sell_date)}</td>
                         <td>${tr.sell_price.toFixed(2)}</td>
                         <td className={tr.profit_pct >= 0 ? styles.pos : styles.neg}>
                           {fmtPct(tr.profit_pct)}

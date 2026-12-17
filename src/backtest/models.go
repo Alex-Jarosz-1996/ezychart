@@ -24,11 +24,8 @@ type MACDParams struct {
 	SignalPeriod int `json:"signal_period"`
 }
 
-type VMACDParams struct {
-	FastPeriod   int `json:"fast_period"`
-	SlowPeriod   int `json:"slow_period"`
-	SignalPeriod int `json:"signal_period"`
-}
+// VMACDParams takes the same periods as MACD but runs the volume-weighted strategy.
+type VMACDParams MACDParams
 
 type StrategyParams struct {
 	SMA   *SMAParams   `json:"sma,omitempty"`
@@ -54,10 +51,17 @@ type Trade struct {
 
 // Signal is a single buy or sell event for chart overlay rendering.
 type Signal struct {
-	Date  string  `json:"date"`
-	Type  string  `json:"type"` // "buy" or "sell"
-	Price float64 `json:"price"`
+	Date  string     `json:"date"`
+	Type  SignalType `json:"type"`
+	Price float64    `json:"price"`
 }
+
+type SignalType string
+
+const (
+	BuySignal  SignalType = "buy"
+	SellSignal SignalType = "sell"
+)
 
 type StrategyResult struct {
 	Trades         []Trade  `json:"trades"`

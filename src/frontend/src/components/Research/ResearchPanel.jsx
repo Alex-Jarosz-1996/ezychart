@@ -4,6 +4,11 @@ import remarkGfm from 'remark-gfm'
 import { streamChatMessage } from '../../api.js'
 import styles from './ResearchPanel.module.css'
 
+// Recent turns sent as context; the API accepts at most 20.
+const HISTORY_CONTEXT_MESSAGES = 10
+
+const replaceLast = (messages, replacement) => [...messages.slice(0, -1), replacement(messages.at(-1))]
+
 const STARTERS = [
   "What's Apple's current price and analyst consensus?",
   "What are today's biggest stock gainers?",
@@ -28,11 +33,10 @@ export default function ResearchPanel({ token }) {
     if (!msg || loading) return
     setInput('')
 
-    // Build history for the API: last 10 messages, 'ai' → 'assistant', skip errors
     const apiHistory = history
       .filter(m => !m.error)
       .map(m => ({ role: m.role === 'ai' ? 'assistant' : 'user', content: m.content }))
-      .slice(-10)
+      .slice(-HISTORY_CONTEXT_MESSAGES)
 
     // Append user message and empty AI placeholder in one update
     setHistory(h => [...h, { role: 'user', content: msg }, { role: 'ai', content: '' }])
@@ -40,19 +44,10 @@ export default function ResearchPanel({ token }) {
 
     try {
       for await (const chunk of streamChatMessage(msg, apiHistory, token)) {
-        setHistory(h => {
-          const updated = [...h]
-          const last = updated[updated.length - 1]
-          updated[updated.length - 1] = { ...last, content: last.content + chunk }
-          return updated
-        })
+        setHistory(h => replaceLast(h, last => ({ ...last, content: last.content + chunk })))
       }
     } catch (e) {
-      setHistory(h => {
-        const updated = [...h]
-        updated[updated.length - 1] = { role: 'ai', content: `Error: ${e.message}`, error: true }
-        return updated
-      })
+      setHistory(h => replaceLast(h, () => ({ role: 'ai', content: `Error: ${e.message}`, error: true })))
     } finally {
       setLoading(false)
     }

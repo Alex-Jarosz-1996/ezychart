@@ -11,21 +11,47 @@ import {
   ReferenceLine,
 } from 'recharts'
 import { getCandlestickChart, getEODChart, getIntradayChart } from '../../api.js'
-import { niceScale } from '../../utils/chartUtils.js'
+import {
+  AXIS_TICK_STYLE,
+  CHART_MARGIN,
+  TOOLTIP_CONTENT_STYLE,
+  Y_AXIS_WIDTH,
+  formatDollars,
+  formatWholeDollars,
+  niceScale,
+} from '../../utils/chartUtils.js'
+import { parseIsoDate } from '../../utils/format.js'
 import { calcSMA, calcRSI, calcMACD, calcVMACD } from '../../utils/indicators.js'
+import { toggled } from '../../utils/sets.js'
 import CandlestickChart from './CandlestickChart.jsx'
 import styles from './StockChart.module.css'
 
-const RANGES = ['1w', '1m', '3m', '6m', '1y', '2y', 'max']
-const INTERVALS = ['minute', 'hour']
+const MODES = [{ value: 'eod', label: 'EOD' }, { value: 'intraday', label: 'Intraday' }]
+const CHART_STYLES = [{ value: 'line', label: 'Line' }, { value: 'candlestick', label: 'Candle' }]
+const RANGES = ['1w', '1m', '3m', '6m', '1y', '2y', 'max'].map((r) => ({ value: r, label: r }))
+const INTERVALS = [{ value: 'minute', label: 'Minute' }, { value: 'hour', label: 'Hour' }]
 
 const INDICATORS = [
-  { key: 'sma20', label: 'SMA 20', color: '#f59e0b' },
-  { key: 'sma50', label: 'SMA 50', color: '#a78bfa' },
-  { key: 'rsi',   label: 'RSI',    color: '#34d399' },
-  { key: 'macd',  label: 'MACD',   color: '#60a5fa' },
-  { key: 'vmacd', label: 'VMACD',  color: '#34d399' },
+  { value: 'sma20', label: 'SMA 20', color: '#f59e0b' },
+  { value: 'sma50', label: 'SMA 50', color: '#a78bfa' },
+  { value: 'rsi',   label: 'RSI',    color: '#34d399' },
+  { value: 'macd',  label: 'MACD',   color: '#60a5fa' },
+  { value: 'vmacd', label: 'VMACD',  color: '#34d399' },
 ]
+const indicator = (value) => INDICATORS.find((i) => i.value === value)
+const PRICE_OVERLAYS = ['sma20', 'sma50'].map(indicator)
+// Stacked below the price chart in this order; only the lowest shows dates.
+const SUB_PANELS = ['rsi', 'macd', 'vmacd']
+
+const RSI_OVERBOUGHT = 70
+const RSI_OVERSOLD = 30
+const SIGNAL_LINE_COLOR = '#f97316'
+// Keeps volume bars in the bottom quarter, clear of the price line.
+const VOLUME_HEADROOM = 4
+const X_AXIS_HEIGHT = 30
+const AGE_REFRESH_MS = 30_000
+const SECONDS_PER_MINUTE = 60
+const SECONDS_PER_HOUR = 3600
 
 function fmtTooltipLabel(dateStr, mode) {
   const d = new Date(dateStr)
@@ -35,12 +61,11 @@ function fmtTooltipLabel(dateStr, mode) {
 }
 
 function fmtEodTick(dateStr, range) {
-  const [y, m, d] = dateStr.split('-').map(Number)
-  const dt = new Date(y, m - 1, d)
-  const month = dt.toLocaleDateString(undefined, { month: 'short' })
-  const year = String(y).slice(2)
-  if (range === '1m') return String(d)
-  if (range === '3m' || range === '6m') return m === 1 ? `${month} '${year}` : month
+  const date = parseIsoDate(dateStr)
+  const month = date.toLocaleDateString(undefined, { month: 'short' })
+  const year = String(date.getFullYear()).slice(2)
+  if (range === '1m') return String(date.getDate())
+  if (range === '3m' || range === '6m') return date.getMonth() === 0 ? `${month} '${year}` : month
   return `${month} '${year}`
 }
 
@@ -89,16 +114,67 @@ function fmtIntradayTick(dateStr, interval) {
   return `${month} '${String(dt.getFullYear()).slice(2)}`
 }
 
-function fmtAge(ts) {
-  if (!ts) return null
-  const secs = Math.floor((Date.now() - ts) / 1000)
-  if (secs < 60) return 'just now'
-  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`
-  return `${Math.floor(secs / 3600)}h ago`
+function fmtAge(timestamp) {
+  const secs = Math.floor((Date.now() - timestamp) / 1000)
+  if (secs < SECONDS_PER_MINUTE) return 'just now'
+  if (secs < SECONDS_PER_HOUR) return `${Math.floor(secs / SECONDS_PER_MINUTE)}m ago`
+  return `${Math.floor(secs / SECONDS_PER_HOUR)}h ago`
 }
 
-const AXIS_MARGIN = { top: 4, right: 16, left: 0, bottom: 0 }
-const YAXIS_WIDTH = 60
+function ToggleGroup({ options, isActive, onSelect }) {
+  return (
+    <div className={styles.toggleGroup}>
+      {options.map(({ value, label }) => (
+        <button
+          key={value}
+          className={`${styles.toggleBtn} ${isActive(value) ? styles.toggleBtnActive : ''}`}
+          onClick={() => onSelect(value)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const lineProps = { type: 'monotone', dot: false, isAnimationActive: false, connectNulls: false, strokeWidth: 1.5 }
+const formatMacdValue = (v, name) => [v != null ? v.toFixed(3) : '—', name]
+const formatRsiValue = (v) => [v != null ? v.toFixed(1) : '—', 'RSI']
+
+function IndicatorPanel({ title, data, xAxis, labelFormatter, valueFormatter, children }) {
+  return (
+    <div className={styles.subPanel}>
+      <span className={styles.panelLabel}>{title}</span>
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={data} margin={CHART_MARGIN}>
+          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+          <XAxis dataKey="date" interval={0} tickLine={false} {...xAxis} />
+          <Tooltip contentStyle={TOOLTIP_CONTENT_STYLE} labelFormatter={labelFormatter} formatter={valueFormatter} />
+          {children}
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>
+  )
+}
+
+function MacdPanel({ indicatorKey, data, xAxis, labelFormatter }) {
+  const { label, color } = indicator(indicatorKey)
+  return (
+    <IndicatorPanel
+      title={`${label} (12, 26, 9)`}
+      data={data}
+      xAxis={xAxis}
+      labelFormatter={labelFormatter}
+      valueFormatter={formatMacdValue}
+    >
+      <YAxis width={Y_AXIS_WIDTH} tickLine={false} tick={AXIS_TICK_STYLE} tickFormatter={(v) => v.toFixed(1)} />
+      <ReferenceLine y={0} stroke="var(--border)" strokeWidth={1} />
+      <Bar dataKey={`${indicatorKey}Histogram`} fill={color} opacity={0.5} isAnimationActive={false} name="Histogram" />
+      <Line {...lineProps} dataKey={`${indicatorKey}Line`} stroke={color} name={label} />
+      <Line {...lineProps} dataKey={`${indicatorKey}Signal`} stroke={SIGNAL_LINE_COLOR} name="Signal" />
+    </IndicatorPanel>
+  )
+}
 
 export default function StockChart({ symbol, token }) {
   const [mode, setMode] = useState('eod')
@@ -112,24 +188,14 @@ export default function StockChart({ symbol, token }) {
   const [, setTick] = useState(0)
   const [activeIndicators, setActiveIndicators] = useState(new Set())
 
-  const toggleIndicator = (key) =>
-    setActiveIndicators(prev => {
-      const next = new Set(prev)
-      next.has(key) ? next.delete(key) : next.add(key)
-      return next
-    })
-
   const load = useCallback(async () => {
     if (!symbol) return
     setLoading(true)
     setError(null)
     try {
-      const result =
-        mode === 'eod' && chartStyle === 'candlestick'
-          ? await getCandlestickChart(symbol, token, range)
-          : mode === 'eod'
-          ? await getEODChart(symbol, token, range)
-          : await getIntradayChart(symbol, token, timeInterval)
+      const result = mode === 'eod'
+        ? await (chartStyle === 'candlestick' ? getCandlestickChart : getEODChart)(symbol, token, range)
+        : await getIntradayChart(symbol, token, timeInterval)
       setData([...result.data].sort((a, b) => a.date.localeCompare(b.date)))
       setLastUpdated(Date.now())
     } catch (e) {
@@ -146,14 +212,14 @@ export default function StockChart({ symbol, token }) {
     load()
   }, [load])
 
+  // Re-render periodically so the "updated N ago" label stays current.
   useEffect(() => {
-    const id = setInterval(() => setTick((n) => n + 1), 30_000)
+    const id = setInterval(() => setTick((n) => n + 1), AGE_REFRESH_MS)
     return () => clearInterval(id)
   }, [])
 
   const priceField = mode === 'eod' ? 'price' : 'close'
 
-  // Merge computed indicator values into data points
   const chartData = useMemo(() => {
     if (!data?.length) return []
     const closes  = data.map(d => d[priceField])
@@ -183,26 +249,22 @@ export default function StockChart({ symbol, token }) {
 
   let priceDomain = ['auto', 'auto']
   let priceTicks
+  let volumeDomain = [0, 1]
   if (data?.length) {
-    const vals = data.map((d) => d[priceField]).filter(Number.isFinite)
-    if (vals.length) {
-      const { min, max, ticks } = niceScale(Math.min(...vals), Math.max(...vals))
+    const prices = data.map((d) => d[priceField]).filter(Number.isFinite)
+    if (prices.length) {
+      const { min, max, ticks } = niceScale(Math.min(...prices), Math.max(...prices))
       priceDomain = [min, max]
       priceTicks = ticks
     }
-  }
-
-  let volumeDomain = [0, 1]
-  if (data?.length) {
-    const maxVol = Math.max(...data.map((d) => d.volume).filter(Number.isFinite))
-    volumeDomain = [0, maxVol * 4]
+    const maxVolume = Math.max(...data.map((d) => d.volume).filter(Number.isFinite))
+    volumeDomain = [0, maxVolume * VOLUME_HEADROOM]
   }
 
   const handleModeSwitch = (next) => {
-    if (next !== mode) {
-      setMode(next)
-      setChartStyle('line')
-    }
+    if (next === mode) return
+    setMode(next)
+    setChartStyle('line')
   }
 
   const renderTick = ({ x, y, payload }) => {
@@ -227,86 +289,33 @@ export default function StockChart({ symbol, token }) {
     )
   }
 
-  const showRSI   = activeIndicators.has('rsi')
-  const showMACD  = activeIndicators.has('macd')
-  const showVMACD = activeIndicators.has('vmacd')
-
-  const tooltipStyle = {
-    contentStyle: {
-      background: 'var(--bg-card)',
-      border: '1px solid var(--border)',
-      borderRadius: 8,
-      fontSize: 12,
-    },
-  }
+  const visibleSubPanels = SUB_PANELS.filter((key) => activeIndicators.has(key))
+  const bottomPanel = visibleSubPanels.at(-1) ?? 'price'
+  const xAxisFor = (panel) =>
+    panel === bottomPanel ? { tick: renderTick, height: X_AXIS_HEIGHT } : { tick: false, height: 0 }
+  const labelFormatter = (d) => fmtTooltipLabel(d, mode)
 
   return (
     <div className={styles.container}>
       <div className={styles.header}>
         <span className={styles.title}>Price Chart</span>
         <div className={styles.controls}>
-          <div className={styles.toggleGroup}>
-            {['eod', 'intraday'].map((m) => (
-              <button
-                key={m}
-                className={`${styles.toggleBtn} ${mode === m ? styles.toggleBtnActive : ''}`}
-                onClick={() => handleModeSwitch(m)}
-              >
-                {m === 'eod' ? 'EOD' : 'Intraday'}
-              </button>
-            ))}
-          </div>
+          <ToggleGroup options={MODES} isActive={(m) => m === mode} onSelect={handleModeSwitch} />
 
           {mode === 'eod' && (
             <>
-              <div className={styles.toggleGroup}>
-                {['line', 'candlestick'].map((s) => (
-                  <button
-                    key={s}
-                    className={`${styles.toggleBtn} ${chartStyle === s ? styles.toggleBtnActive : ''}`}
-                    onClick={() => setChartStyle(s)}
-                  >
-                    {s === 'line' ? 'Line' : 'Candle'}
-                  </button>
-                ))}
-              </div>
-              <div className={styles.toggleGroup}>
-                {RANGES.map((r) => (
-                  <button
-                    key={r}
-                    className={`${styles.toggleBtn} ${range === r ? styles.toggleBtnActive : ''}`}
-                    onClick={() => setRange(r)}
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
-              <div className={styles.toggleGroup}>
-                {INDICATORS.map(({ key, label }) => (
-                  <button
-                    key={key}
-                    className={`${styles.toggleBtn} ${activeIndicators.has(key) ? styles.toggleBtnActive : ''}`}
-                    onClick={() => toggleIndicator(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <ToggleGroup options={CHART_STYLES} isActive={(s) => s === chartStyle} onSelect={setChartStyle} />
+              <ToggleGroup options={RANGES} isActive={(r) => r === range} onSelect={setRange} />
+              <ToggleGroup
+                options={INDICATORS}
+                isActive={(key) => activeIndicators.has(key)}
+                onSelect={(key) => setActiveIndicators((prev) => toggled(prev, key))}
+              />
             </>
           )}
 
           {mode === 'intraday' && (
-            <div className={styles.toggleGroup}>
-              {INTERVALS.map((iv) => (
-                <button
-                  key={iv}
-                  className={`${styles.toggleBtn} ${timeInterval === iv ? styles.toggleBtnActive : ''}`}
-                  onClick={() => setTimeInterval(iv)}
-                >
-                  {iv === 'minute' ? 'Minute' : 'Hour'}
-                </button>
-              ))}
-            </div>
+            <ToggleGroup options={INTERVALS} isActive={(iv) => iv === timeInterval} onSelect={setTimeInterval} />
           )}
 
           <button
@@ -330,126 +339,61 @@ export default function StockChart({ symbol, token }) {
       {!loading && !error && (
         chartData.length > 0 ? (
           <div className={styles.chartStack}>
-            {/* ── Main price chart ── */}
             <div className={styles.chartArea}>
               {mode === 'eod' && chartStyle === 'candlestick' ? (
                 <CandlestickChart data={chartData} />
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={chartData} margin={AXIS_MARGIN}>
+                  <ComposedChart data={chartData} margin={CHART_MARGIN}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis
-                      dataKey="date"
-                      interval={0}
-                      tickLine={false}
-                      tick={showRSI || showMACD || showVMACD ? false : renderTick}
-                      height={showRSI || showMACD || showVMACD ? 0 : 30}
-                    />
+                    <XAxis dataKey="date" interval={0} tickLine={false} {...xAxisFor('price')} />
                     <YAxis
                       yAxisId="price"
                       domain={priceDomain}
                       ticks={priceTicks}
-                      tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
+                      tick={AXIS_TICK_STYLE}
                       tickLine={false}
-                      tickFormatter={(v) => `$${v.toFixed(0)}`}
-                      width={YAXIS_WIDTH}
+                      tickFormatter={formatWholeDollars}
+                      width={Y_AXIS_WIDTH}
                     />
                     <YAxis yAxisId="volume" orientation="right" hide domain={volumeDomain} />
                     <Tooltip
-                      {...tooltipStyle}
+                      contentStyle={TOOLTIP_CONTENT_STYLE}
                       formatter={(value, name) =>
                         name === 'volume'
                           ? [value.toLocaleString(), 'Volume']
-                          : [`$${Number(value).toFixed(2)}`, name === priceField ? 'Price' : name]
+                          : [formatDollars(value), name === priceField ? 'Price' : name]
                       }
-                      labelFormatter={(d) => fmtTooltipLabel(d, mode)}
+                      labelFormatter={labelFormatter}
                     />
                     <Bar yAxisId="volume" dataKey="volume" fill="var(--text-secondary)" opacity={0.3} isAnimationActive={false} />
                     <Line yAxisId="price" type="monotone" dataKey={priceField} stroke="var(--accent)" strokeWidth={2} dot={false} isAnimationActive={false} />
-                    {activeIndicators.has('sma20') && (
-                      <Line yAxisId="price" type="monotone" dataKey="sma20" stroke="#f59e0b" strokeWidth={1.5} dot={false} isAnimationActive={false} connectNulls={false} name="SMA 20" />
-                    )}
-                    {activeIndicators.has('sma50') && (
-                      <Line yAxisId="price" type="monotone" dataKey="sma50" stroke="#a78bfa" strokeWidth={1.5} dot={false} isAnimationActive={false} connectNulls={false} name="SMA 50" />
-                    )}
+                    {PRICE_OVERLAYS.filter(({ value }) => activeIndicators.has(value)).map(({ value, label, color }) => (
+                      <Line key={value} yAxisId="price" {...lineProps} dataKey={value} stroke={color} name={label} />
+                    ))}
                   </ComposedChart>
                 </ResponsiveContainer>
               )}
             </div>
 
-            {/* ── RSI sub-panel ── */}
-            {showRSI && (
-              <div className={styles.subPanel}>
-                <span className={styles.panelLabel}>RSI (14)</span>
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={chartData} margin={AXIS_MARGIN}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis
-                      dataKey="date"
-                      interval={0}
-                      tickLine={false}
-                      tick={showMACD || showVMACD ? false : renderTick}
-                      height={showMACD || showVMACD ? 0 : 30}
-                    />
-                    <YAxis domain={[0, 100]} ticks={[30, 50, 70]} width={YAXIS_WIDTH} tickLine={false} tick={{ fontSize: 11, fill: 'var(--text-secondary)' }} />
-                    <ReferenceLine y={70} stroke="#f87171" strokeDasharray="4 3" strokeWidth={1} />
-                    <ReferenceLine y={30} stroke="#4ade80" strokeDasharray="4 3" strokeWidth={1} />
-                    <Tooltip
-                      {...tooltipStyle}
-                      formatter={(v) => [v != null ? v.toFixed(1) : '—', 'RSI']}
-                      labelFormatter={(d) => fmtTooltipLabel(d, mode)}
-                    />
-                    <Line type="monotone" dataKey="rsi" stroke="#34d399" strokeWidth={1.5} dot={false} isAnimationActive={false} connectNulls={false} />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
+            {activeIndicators.has('rsi') && (
+              <IndicatorPanel
+                title="RSI (14)"
+                data={chartData}
+                xAxis={xAxisFor('rsi')}
+                labelFormatter={labelFormatter}
+                valueFormatter={formatRsiValue}
+              >
+                <YAxis domain={[0, 100]} ticks={[RSI_OVERSOLD, 50, RSI_OVERBOUGHT]} width={Y_AXIS_WIDTH} tickLine={false} tick={AXIS_TICK_STYLE} />
+                <ReferenceLine y={RSI_OVERBOUGHT} stroke="#f87171" strokeDasharray="4 3" strokeWidth={1} />
+                <ReferenceLine y={RSI_OVERSOLD} stroke="#4ade80" strokeDasharray="4 3" strokeWidth={1} />
+                <Line {...lineProps} dataKey="rsi" stroke={indicator('rsi').color} />
+              </IndicatorPanel>
             )}
 
-            {/* ── MACD sub-panel ── */}
-            {showMACD && (
-              <div className={styles.subPanel}>
-                <span className={styles.panelLabel}>MACD (12, 26, 9)</span>
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={chartData} margin={AXIS_MARGIN}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis dataKey="date" interval={0} tickLine={false} tick={showVMACD ? false : renderTick} height={showVMACD ? 0 : 30} />
-                    <YAxis width={YAXIS_WIDTH} tickLine={false} tick={{ fontSize: 11, fill: 'var(--text-secondary)' }} tickFormatter={(v) => v.toFixed(1)} />
-                    <ReferenceLine y={0} stroke="var(--border)" strokeWidth={1} />
-                    <Tooltip
-                      {...tooltipStyle}
-                      formatter={(v, name) => [v != null ? v.toFixed(3) : '—', name]}
-                      labelFormatter={(d) => fmtTooltipLabel(d, mode)}
-                    />
-                    <Bar dataKey="macdHistogram" fill="#60a5fa" opacity={0.5} isAnimationActive={false} name="Histogram" />
-                    <Line type="monotone" dataKey="macdLine"   stroke="#60a5fa" strokeWidth={1.5} dot={false} isAnimationActive={false} connectNulls={false} name="MACD" />
-                    <Line type="monotone" dataKey="macdSignal" stroke="#f97316" strokeWidth={1.5} dot={false} isAnimationActive={false} connectNulls={false} name="Signal" />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-
-            {/* ── VMACD sub-panel ── */}
-            {showVMACD && (
-              <div className={styles.subPanel}>
-                <span className={styles.panelLabel}>VMACD (12, 26, 9)</span>
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={chartData} margin={AXIS_MARGIN}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis dataKey="date" interval={0} tickLine={false} tick={renderTick} height={30} />
-                    <YAxis width={YAXIS_WIDTH} tickLine={false} tick={{ fontSize: 11, fill: 'var(--text-secondary)' }} tickFormatter={(v) => v.toFixed(1)} />
-                    <ReferenceLine y={0} stroke="var(--border)" strokeWidth={1} />
-                    <Tooltip
-                      {...tooltipStyle}
-                      formatter={(v, name) => [v != null ? v.toFixed(3) : '—', name]}
-                      labelFormatter={(d) => fmtTooltipLabel(d, mode)}
-                    />
-                    <Bar dataKey="vmacdHistogram" fill="#34d399" opacity={0.5} isAnimationActive={false} name="Histogram" />
-                    <Line type="monotone" dataKey="vmacdLine"   stroke="#34d399" strokeWidth={1.5} dot={false} isAnimationActive={false} connectNulls={false} name="VMACD" />
-                    <Line type="monotone" dataKey="vmacdSignal" stroke="#f97316" strokeWidth={1.5} dot={false} isAnimationActive={false} connectNulls={false} name="Signal" />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
-            )}
+            {['macd', 'vmacd'].filter((key) => activeIndicators.has(key)).map((key) => (
+              <MacdPanel key={key} indicatorKey={key} data={chartData} xAxis={xAxisFor(key)} labelFormatter={labelFormatter} />
+            ))}
           </div>
         ) : (
           <div className={styles.center}>No chart data available.</div>

@@ -236,77 +236,77 @@ func TestClientIP_RemoteAddr(t *testing.T) {
 	}
 }
 
-// --- validateParams ---
+// --- resolveStrategies ---
 
 func TestValidateParams_SMADefaults(t *testing.T) {
-	if err := validateParams([]string{"sma"}, StrategyParams{}); err != nil {
+	if _, err := resolveStrategies([]string{"sma"}, StrategyParams{}); err != nil {
 		t.Fatalf("unexpected error with SMA defaults: %v", err)
 	}
 }
 
 func TestValidateParams_SMAValid(t *testing.T) {
 	p := StrategyParams{SMA: &SMAParams{ShortPeriod: 10, LongPeriod: 30}}
-	if err := validateParams([]string{"sma"}, p); err != nil {
+	if _, err := resolveStrategies([]string{"sma"}, p); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
 func TestValidateParams_SMAShortGELong(t *testing.T) {
 	p := StrategyParams{SMA: &SMAParams{ShortPeriod: 50, LongPeriod: 20}}
-	if err := validateParams([]string{"sma"}, p); err == nil {
+	if _, err := resolveStrategies([]string{"sma"}, p); err == nil {
 		t.Fatal("expected error: short >= long")
 	}
 }
 
 func TestValidateParams_SMAEqualPeriods(t *testing.T) {
 	p := StrategyParams{SMA: &SMAParams{ShortPeriod: 20, LongPeriod: 20}}
-	if err := validateParams([]string{"sma"}, p); err == nil {
+	if _, err := resolveStrategies([]string{"sma"}, p); err == nil {
 		t.Fatal("expected error: short == long")
 	}
 }
 
 func TestValidateParams_SMAShortOutOfRange(t *testing.T) {
 	p := StrategyParams{SMA: &SMAParams{ShortPeriod: 0, LongPeriod: 50}}
-	if err := validateParams([]string{"sma"}, p); err == nil {
+	if _, err := resolveStrategies([]string{"sma"}, p); err == nil {
 		t.Fatal("expected error: short_period < 1")
 	}
 }
 
 func TestValidateParams_RSIDefaults(t *testing.T) {
-	if err := validateParams([]string{"rsi"}, StrategyParams{}); err != nil {
+	if _, err := resolveStrategies([]string{"rsi"}, StrategyParams{}); err != nil {
 		t.Fatalf("unexpected error with RSI defaults: %v", err)
 	}
 }
 
 func TestValidateParams_RSIOversoldGEOverbought(t *testing.T) {
 	p := StrategyParams{RSI: &RSIParams{Period: 14, Overbought: 30, Oversold: 70}}
-	if err := validateParams([]string{"rsi"}, p); err == nil {
+	if _, err := resolveStrategies([]string{"rsi"}, p); err == nil {
 		t.Fatal("expected error: oversold >= overbought")
 	}
 }
 
 func TestValidateParams_RSIPeriodTooLow(t *testing.T) {
 	p := StrategyParams{RSI: &RSIParams{Period: 1, Overbought: 70, Oversold: 30}}
-	if err := validateParams([]string{"rsi"}, p); err == nil {
+	if _, err := resolveStrategies([]string{"rsi"}, p); err == nil {
 		t.Fatal("expected error: period < 2")
 	}
 }
 
 func TestValidateParams_MACDDefaults(t *testing.T) {
-	if err := validateParams([]string{"macd"}, StrategyParams{}); err != nil {
+	if _, err := resolveStrategies([]string{"macd"}, StrategyParams{}); err != nil {
 		t.Fatalf("unexpected error with MACD defaults: %v", err)
 	}
 }
 
 func TestValidateParams_MACDFastGESlow(t *testing.T) {
 	p := StrategyParams{MACD: &MACDParams{FastPeriod: 26, SlowPeriod: 12, SignalPeriod: 9}}
-	if err := validateParams([]string{"macd"}, p); err == nil {
+	if _, err := resolveStrategies([]string{"macd"}, p); err == nil {
 		t.Fatal("expected error: fast >= slow")
 	}
 }
 
 func TestValidateParams_VMACDDefaults(t *testing.T) {
-	if err := validateParams([]string{"vmacd"}, StrategyParams{}); err != nil {
+	if _, err := resolveStrategies([]string{"vmacd"}, StrategyParams{}); err != nil {
 		t.Fatalf("unexpected error with VMACD defaults: %v", err)
 	}
 }

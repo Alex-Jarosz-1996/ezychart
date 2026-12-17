@@ -61,14 +61,19 @@ func (s *Store) SetCache(ctx context.Context, path, query, body string, ttl time
 // buildQuotaKey constructs a Redis key scoped to a time window.
 // prefix distinguishes real quota keys ("quota") from front door keys ("quotafd").
 func buildQuotaKey(prefix, api string, window time.Duration) string {
-	now := time.Now().UTC()
+	return prefix + ":" + api + ":" + time.Now().UTC().Format(windowLayout(window))
+}
+
+// windowLayout is the timestamp granularity that makes every request in the
+// same window share one key.
+func windowLayout(window time.Duration) string {
 	switch {
 	case window >= 24*time.Hour:
-		return fmt.Sprintf("%s:%s:%s", prefix, api, now.Format("2006-01-02"))
+		return "2006-01-02"
 	case window >= time.Minute:
-		return fmt.Sprintf("%s:%s:%s", prefix, api, now.Format("2006-01-02T15:04"))
+		return "2006-01-02T15:04"
 	default:
-		return fmt.Sprintf("%s:%s:%s", prefix, api, now.Format("2006-01-02T15:04:05"))
+		return "2006-01-02T15:04:05"
 	}
 }
 
@@ -129,13 +134,22 @@ func (s *Store) IncrFrontDoorQuota(ctx context.Context, api string, window time.
 
 // --- Atomic reservation ---
 
+// QuotaLimit names which ceiling rejected a reservation.
+type QuotaLimit int
+
+// The values match the deniedBy code returned by reserveQuotaScript.
+const (
+	NotDenied QuotaLimit = iota
+	FrontDoorLimit
+	RealLimit
+)
+
 // QuotaDecision is the outcome of a reservation attempt.
 type QuotaDecision struct {
 	Allowed       bool
 	FrontDoorUsed int64
 	RealUsed      int64
-	// DeniedBy is "frontdoor" or "real" when Allowed is false, otherwise "".
-	DeniedBy string
+	DeniedBy      QuotaLimit
 }
 
 // reserveQuotaScript checks both limits and, only if there is headroom,
@@ -199,12 +213,7 @@ func quotaTTL(window time.Duration) int64 {
 // ReserveQuota atomically verifies both limits and consumes one unit from each
 // counter when the request is allowed to proceed.
 func (s *Store) ReserveQuota(ctx context.Context, api string, q ApiQuota) (QuotaDecision, error) {
-	keys := []string{
-		FrontDoorQuotaKey(api, q.Window),
-		QuotaKey(api, q.Window),
-	}
-
-	res, err := reserveQuotaScript.Run(ctx, s.rdb, keys,
+	res, err := reserveQuotaScript.Run(ctx, s.rdb, quotaKeys(api, q.Window),
 		q.FrontDoorLimit, q.Limit, quotaTTL(q.Window)).Int64Slice()
 	if err != nil {
 		return QuotaDecision{}, err
@@ -213,18 +222,12 @@ func (s *Store) ReserveQuota(ctx context.Context, api string, q ApiQuota) (Quota
 		return QuotaDecision{}, fmt.Errorf("quota script returned %d values, want 4", len(res))
 	}
 
-	d := QuotaDecision{
+	return QuotaDecision{
 		Allowed:       res[0] == 1,
 		FrontDoorUsed: res[1],
 		RealUsed:      res[2],
-	}
-	switch res[3] {
-	case 1:
-		d.DeniedBy = "frontdoor"
-	case 2:
-		d.DeniedBy = "real"
-	}
-	return d, nil
+		DeniedBy:      QuotaLimit(res[3]),
+	}, nil
 }
 
 // ReleaseQuota returns a reservation that was never spent — used when the
@@ -232,11 +235,13 @@ func (s *Store) ReserveQuota(ctx context.Context, api string, q ApiQuota) (Quota
 // called. Best effort: a leaked reservation only makes the gateway more
 // conservative, which is the safe direction to fail.
 func (s *Store) ReleaseQuota(ctx context.Context, api string, window time.Duration) error {
-	keys := []string{
-		FrontDoorQuotaKey(api, window),
-		QuotaKey(api, window),
-	}
-	return releaseQuotaScript.Run(ctx, s.rdb, keys).Err()
+	return releaseQuotaScript.Run(ctx, s.rdb, quotaKeys(api, window)).Err()
+}
+
+// quotaKeys returns the front door and real counters in the KEYS order both
+// quota scripts expect.
+func quotaKeys(api string, window time.Duration) []string {
+	return []string{FrontDoorQuotaKey(api, window), QuotaKey(api, window)}
 }
 
 // --- Status ---

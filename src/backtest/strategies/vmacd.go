@@ -12,37 +12,7 @@ func VMACD(closes, volumes []float64, fast, slow, signal int) []Trade {
 		return []Trade{}
 	}
 
-	fastVWMA := vwma(closes, volumes, fast)
-	slowVWMA := vwma(closes, volumes, slow)
-
-	macdLine := make([]float64, len(closes))
-	for i := slow - 1; i < len(closes); i++ {
-		macdLine[i] = fastVWMA[i] - slowVWMA[i]
-	}
-
-	signalLine := emaFrom(macdLine, slow-1, signal)
-
-	start := slow - 1 + signal
-	var trades []Trade
-	inPosition := false
-	buyIdx := 0
-
-	for i := start; i < len(closes); i++ {
-		prev := signalLine[i-1]
-		curr := signalLine[i]
-		ml := macdLine[i]
-		mlPrev := macdLine[i-1]
-
-		if !inPosition && mlPrev <= prev && ml > curr {
-			buyIdx = i
-			inPosition = true
-		} else if inPosition && mlPrev >= prev && ml < curr {
-			trades = append(trades, Trade{BuyIdx: buyIdx, SellIdx: i})
-			inPosition = false
-		}
-	}
-
-	return trades
+	return macdCrossovers(vwma(closes, volumes, fast), vwma(closes, volumes, slow), slow, signal)
 }
 
 // vwma returns the volume-weighted moving average over `period` bars at each
