@@ -124,7 +124,8 @@ REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 |------|---------|-------------|
 | Docker + Compose | any recent | Docker mode |
 | Go | 1.21+ | local gateway / backtest dev |
-| Python | 3.10+ | local backend dev |
+| Python | 3.12 | local backend dev |
+| [uv](https://docs.astral.sh/uv/) | 0.13+ | local backend dev (dependencies and lockfile) |
 | Node.js | 18+ | local frontend dev |
 
 ---
@@ -208,12 +209,12 @@ Redis listens on `localhost:6379` by default.
 
 ```bash
 cd src/backend
-python3 -m venv venv
-venv/bin/pip install -r requirements-dev.txt
-venv/bin/uvicorn main:app --reload --port 8000
+uv sync
+uv run uvicorn --factory app.main:create_app --reload --port 8000
 ```
 
-Interactive API docs: `http://localhost:8000/docs`
+Interactive API docs are off by default. Set `ENABLE_DOCS=true` in `src/backend/.env`
+to serve them at `http://localhost:8000/docs` locally; leave it unset in production.
 
 ```bash
 # Kill a stale process
@@ -270,12 +271,12 @@ App: `http://localhost:5173`
 
 ## Testing
 
-369 tests across five suites. Everything below is also run by the pre-commit
+371 tests across five suites. Everything below is also run by the pre-commit
 hooks and by CI, so a green local run means a green pipeline.
 
 | Suite | Tests | Needs a running stack? |
 |-------|-------|------------------------|
-| Backend (pytest) | 108 | No — external services are mocked |
+| Backend (pytest) | 110 | No — external services are faked at the provider boundary |
 | Frontend (Vitest) | 141 | No |
 | Go gateway | 40 | No — in-memory [miniredis](https://github.com/alicebob/miniredis) |
 | Go backtest service | 62 | No — in-memory miniredis |
@@ -284,7 +285,7 @@ hooks and by CI, so a green local run means a green pipeline.
 Run everything except the end-to-end suite:
 
 ```bash
-cd src/backend  && venv/bin/python -m pytest
+cd src/backend  && uv run pytest
 cd src/frontend && npm run lint && npm test
 cd src/gateway  && go test ./...
 cd src/backtest && go test ./...
@@ -298,7 +299,7 @@ coverage improves.
 
 | Suite | Current | Floor | Configured in |
 |-------|---------|-------|---------------|
-| Backend | 83% | 80% | `src/backend/pyproject.toml` |
+| Backend | 92% | 90% | `src/backend/pyproject.toml` |
 | Frontend | 65% | 65 / 61 / 59 / 66 (stmt/branch/func/line) | `src/frontend/vite.config.js` |
 
 Coverage runs on every invocation of `pytest` and `npm test`, so local runs
@@ -308,26 +309,29 @@ zero rather than omitted.
 
 ### Backend (Python / pytest)
 
-108 tests — no real API calls; all external services are mocked.
+110 tests — no real API calls. Routes run through the real services; only the
+providers are faked (fake Finnhub, Massive and FMP-tool clients, and `respx` for
+HTTP).
 
 ```bash
 cd src/backend
-venv/bin/python -m pytest          # with coverage and the gate
-venv/bin/python -m pytest -q --no-cov   # faster, no coverage
+uv run pytest                 # with coverage and the gate
+uv run pytest -q --no-cov     # faster, no coverage
 ```
 
 | File | Tests | What it covers |
 |------|-------|---------------|
-| `test_chart_service.py` | 24 | Service-level normalisation and cache behaviour |
-| `test_chart_route.py` | 16 | EOD, candlestick, intraday endpoints — shape, range, auth |
-| `test_finnhub_service.py` | 13 | Service functions and retry behaviour |
-| `test_log.py` | 11 | `/api/log` — context bounds, reserved-name safety, log-field forgery |
-| `test_financials.py` | 9 | `GET /api/financials/{symbol}` — shape, groups, 404, 502, auth |
-| `test_options.py` | 8 | Options chain — shape, empty response, auth |
-| `test_mcp_route.py` | 8 | MCP tool list and call endpoints — auth, happy path, tool errors |
-| `test_quote.py` | 7 | `GET /api/quote/{symbol}` — happy path, 404, 502, auth |
-| `test_auth.py` | 6 | Login, wrong password, missing/expired token |
-| `test_ai_route.py` | 6 | SSE chat stream — tokens, error mid-stream, auth |
+| `unit/test_chart_service.py` | 24 | Normalisation, range slicing, provider errors |
+| `unit/test_finnhub_service.py` | 13 | Metric building and rate-limit retry |
+| `unit/test_ai_service.py` | 7 | Tool allowlist, argument validation, token cap |
+| `integration/test_chart_route.py` | 16 | EOD, candlestick, intraday endpoints — shape, range, auth |
+| `integration/test_log.py` | 11 | `/api/log` — context bounds, reserved-name safety, log-field forgery |
+| `integration/test_financials.py` | 9 | `GET /api/financials/{symbol}` — shape, groups, 404, 502, 429, auth |
+| `integration/test_options.py` | 8 | Options chain — shape, empty response, 429, auth |
+| `integration/test_quote.py` | 7 | `GET /api/quote/{symbol}` — happy path, 404, 502, 429, auth |
+| `integration/test_auth.py` | 6 | Login, wrong password, missing/expired token |
+| `integration/test_ai_route.py` | 6 | SSE chat stream — tokens, error event, history, auth |
+| `integration/test_app.py` | 3 | Docs off by default; request id echoed and in every log line |
 
 ### Frontend (Vitest)
 

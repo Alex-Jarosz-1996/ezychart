@@ -4,7 +4,7 @@ Applies `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md` (backend, frontend, go,
 react, testing, security) to EzyChart, **including the "new project" migrations**, without
 changing what the app does for its user.
 
-Status: commit-hook fix done and staged; Phase 0 waits on the commit of the staged work.
+Status: Phases 0 and 1 done on branch `rules-migration`. Next: Phase 2 (backtest).
 
 ## Decisions (agreed 2026-12-17)
 
@@ -95,6 +95,24 @@ Fixes:
 - Edge: an unknown tool name from the model is refused; the request id appears in handler logs.
 - Failure: a provider rate-limit error maps to 429 and a network failure to 503, each with the single error body.
 - Verified by: pytest (unit tests with respx for httpx), `mypy --strict`, `docker compose build backend`.
+
+**Done 2026-12-17.** Results:
+- 110 tests pass (100 migrated; the 8 `/api/mcp` tests were removed with the endpoints; 10 are new). Coverage went from 82.9% to 91.9%, and the floor is now 90%. ruff and `mypy --strict` are clean.
+- The Docker image builds and runs as a non-root user; it is healthy under `docker compose` with the real `.env`.
+
+**Behaviour changes, all deliberate:**
+- `/api/mcp/tools` and `/api/mcp/call` are gone (decision 2).
+- `/docs`, `/redoc` and `/openapi.json` are off unless `ENABLE_DOCS=true`.
+- Chat requests cap completions at 1024 tokens. Tool calls from the model must name `quote` or `marketPerformance` with valid arguments; anything else goes back to the model as an error instead of being run.
+- A provider failure the service doesn't recognise is now a 500 (logged), not a blanket 502. Known provider errors keep their old status codes and messages.
+- The MCP session is no longer pre-warmed at startup; it opens on the first chat. Startup no longer touches FMP.
+- fastmcp went from 3.3.1 to 3.4.10 to fix GHSA-7xgj-8392-5q4r, which `pip-audit` flagged.
+
+**How the tests changed:**
+- Route tests now run the real services against fake vendor clients (Finnhub, Massive and FMP tools, plus `respx` for HTTP) instead of patching service functions.
+- Every assertion is kept. Two adjust because the real service now sorts the data: the "first row" checks in the EOD and candle tests now read the last row, for the same value.
+- Spy assertions such as "service called with `1y`" became outcome assertions: the response's `range`, or the query sent to the provider.
+- Rate-limit tests raise Finnhub's typed 429 or urllib3's `MaxRetryError` instead of a generic exception whose text contains "429".
 
 ### Phase 2: Backtest service (Go)
 Migrations: `cmd/backtest/main.go` plus `internal/{config,routes,middleware,strategy}`;

@@ -1,16 +1,15 @@
+# Only pyproject.toml, uv.lock and app/ are copied; this keeps the build
+# context small and secrets out of it.
+.venv/
 venv/
 __pycache__/
 *.pyc
-*.pyo
 .env
 .env.*
 tests/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-mypy.ini
-ruff.toml
-requirements-dev.txt
-*.egg-info
+.coverage
 .git
 *.md

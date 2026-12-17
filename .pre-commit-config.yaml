@@ -15,21 +15,21 @@ repos:
 
   - repo: local
     hooks:
-      # Runs against the project venv rather than an isolated environment with
-      # hand-maintained pins. Those pins drifted from requirements.txt, and
-      # because the isolated env lacked fastmcp and slowapi, ignore_missing_imports
-      # turned them into Any — so the hook passed while CI failed on the same code.
-      # Using the real venv means this gives the same answer CI does.
+      # Runs in the project's locked uv environment rather than an isolated one
+      # with hand-maintained pins. Those pins drifted, and because the isolated
+      # env lacked fastmcp and slowapi, ignore_missing_imports turned them into
+      # Any — so the hook passed while CI failed. The locked env gives the same
+      # answer CI does.
       - id: mypy-backend
         name: mypy (backend)
-        entry: bash -c 'cd src/backend && ./venv/bin/python -m mypy .'
+        entry: bash -c 'cd src/backend && uv run --locked mypy .'
         language: system
         files: ^src/backend/
         pass_filenames: false
 
       - id: pytest-backend
         name: pytest (backend)
-        entry: bash -c 'cd src/backend && ./venv/bin/python -m pytest -q'
+        entry: bash -c 'cd src/backend && uv run --locked pytest -q'
         language: system
         files: ^src/backend/
         pass_filenames: false

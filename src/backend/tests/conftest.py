@@ -1,7 +1,10 @@
 import os
-from datetime import datetime, timedelta, timezone
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
-# Must be set before main/finnhub_service are imported
+# Must be set before the app is imported: settings are read at import.
 os.environ.setdefault("FINNHUB_API_KEY", "test_key")
 # Length matters: Settings enforces a floor on both of these, so the test
 # values have to be realistic rather than token strings.
@@ -11,22 +14,90 @@ os.environ.setdefault("FMP_API_KEY", "test_fmp_key")
 os.environ.setdefault("STOCKDATA_API_KEY", "test_stockdata_key")
 os.environ.setdefault("MASSIVE_API_KEY", "test_massive_key")
 
+import httpx
 import jwt
 import pytest
+import requests
 from fastapi.testclient import TestClient
+from finnhub.exceptions import FinnhubAPIException
 
-from main import app
+from app.config import Settings, get_settings
+from app.main import create_app
+from app.services.ai import AiService
+from app.services.auth import AuthService
+from app.services.charts import ChartService
+from app.services.container import Services
+from app.services.finnhub import FinnhubService
+from app.services.options import OptionsService
+
+TEST_MODEL = "test/model"
+
+
+class FakeTools:
+    """Stands in for FMP's MCP server, recording every call."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.result = "tool result"
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> str:
+        self.calls.append((name, arguments))
+        return self.result
+
+
+def finnhub_error(status_code: int) -> FinnhubAPIException:
+    response = requests.Response()
+    response.status_code = status_code
+    response._content = b'{"error": "provider error"}'
+    return FinnhubAPIException(response)
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(app)
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+def finnhub_client(mocker):
+    return mocker.Mock(
+        spec=["quote", "company_basic_financials", "financials_reported"]
+    )
+
+
+@pytest.fixture
+def massive_client(mocker):
+    return mocker.Mock(spec=["list_options_contracts"])
+
+
+@pytest.fixture
+def fake_tools() -> FakeTools:
+    return FakeTools()
+
+
+@pytest.fixture
+def client(finnhub_client, massive_client, fake_tools) -> Iterator[TestClient]:
+    @asynccontextmanager
+    async def services(settings: Settings) -> AsyncIterator[Services]:
+        with httpx.Client() as chart_http:
+            async with httpx.AsyncClient() as openrouter_http:
+                yield Services(
+                    auth=AuthService(settings.app_password, settings.jwt_secret),
+                    finnhub=FinnhubService(finnhub_client),
+                    charts=ChartService(
+                        chart_http, settings.fmp_api_key, settings.stockdata_api_key
+                    ),
+                    options=OptionsService(massive_client),
+                    ai=AiService(openrouter_http, TEST_MODEL, fake_tools),
+                )
+
+    with TestClient(create_app(services)) as test_client:
+        yield test_client
 
 
 @pytest.fixture
 def auth_headers():
-    payload = {"exp": datetime.now(timezone.utc) + timedelta(hours=1)}
-    token = jwt.encode(payload, os.environ["JWT_SECRET"], algorithm="HS256")
+    payload = {"exp": datetime.now(UTC) + timedelta(hours=1)}
+    token = jwt.encode(payload, get_settings().jwt_secret, algorithm="HS256")
     return {"Authorization": f"Bearer {token}"}
 
 
