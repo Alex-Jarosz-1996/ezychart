@@ -1,10 +1,10 @@
-package strategies_test
+package strategy_test
 
 import (
 	"math"
 	"testing"
 
-	"backtest/strategies"
+	"backtest/internal/services/strategy"
 )
 
 func TestMACDBasicCrossover(t *testing.T) {
@@ -17,7 +17,7 @@ func TestMACDBasicCrossover(t *testing.T) {
 		closes[i] = closes[39] + float64(i-39)*2.5
 	}
 
-	trades := strategies.MACD(closes, 12, 26, 9)
+	trades := strategy.MACD(closes, 12, 26, 9)
 	for _, tr := range trades {
 		if tr.BuyIdx >= tr.SellIdx {
 			t.Errorf("buy index %d must be before sell index %d", tr.BuyIdx, tr.SellIdx)
@@ -35,7 +35,7 @@ func TestMACDInvalidParams(t *testing.T) {
 	}
 	inputs := [][]float64{closes, closes, closes, closes[:20]}
 	for i, c := range cases {
-		trades := strategies.MACD(inputs[i], c[0], c[1], c[2])
+		trades := strategy.MACD(inputs[i], c[0], c[1], c[2])
 		if len(trades) != 0 {
 			t.Errorf("case %v: expected empty trades for invalid params, got %d", c, len(trades))
 		}
@@ -47,7 +47,7 @@ func TestMACDFlatPrices(t *testing.T) {
 	for i := range closes {
 		closes[i] = 100
 	}
-	trades := strategies.MACD(closes, 12, 26, 9)
+	trades := strategy.MACD(closes, 12, 26, 9)
 	if len(trades) != 0 {
 		t.Errorf("expected no trades for flat prices, got %d", len(trades))
 	}
@@ -59,7 +59,7 @@ func TestEMAConverges(t *testing.T) {
 	for i := range data {
 		data[i] = 50.0
 	}
-	ema := strategies.EMA(data, 10)
+	ema := strategy.EMA(data, 10)
 	for i := 9; i < len(ema); i++ {
 		if math.Abs(ema[i]-50.0) > 1e-9 {
 			t.Errorf("EMA[%d] = %f, want 50", i, ema[i])

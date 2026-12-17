@@ -123,7 +123,7 @@ REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 | Tool | Version | Required for |
 |------|---------|-------------|
 | Docker + Compose | any recent | Docker mode |
-| Go | 1.21+ | local gateway / backtest dev |
+| Go | 1.26.12+ | local gateway / backtest dev |
 | Python | 3.12 | local backend dev |
 | [uv](https://docs.astral.sh/uv/) | 0.13+ | local backend dev (dependencies and lockfile) |
 | Node.js | 18+ | local frontend dev |
@@ -239,12 +239,13 @@ fuser -k 8080/tcp
 
 ```bash
 cd src/backtest
-JWT_SECRET=<same_value_as_backend_env> REDIS_URL=localhost:6379 go run .
+JWT_SECRET=<same_value_as_backend_env> REDIS_URL=localhost:6379 go run ./cmd/backtest
 ```
 
-Listens on `:8090`. Redis is required — per-IP rate limiting is stored there so
-the budget survives restarts and is shared across replicas. The service exits at
-startup if it cannot connect.
+Listens on `:8090` (set `PORT` to change it) and logs JSON to stdout. Redis is
+required — per-IP rate limiting is stored there so the budget survives restarts
+and is shared across replicas. The service exits at startup if it cannot connect,
+or if `JWT_SECRET` is shorter than 32 characters.
 
 #### Frontend
 
@@ -271,7 +272,7 @@ App: `http://localhost:5173`
 
 ## Testing
 
-371 tests across five suites. Everything below is also run by the pre-commit
+377 tests across five suites. Everything below is also run by the pre-commit
 hooks and by CI, so a green local run means a green pipeline.
 
 | Suite | Tests | Needs a running stack? |
@@ -279,7 +280,7 @@ hooks and by CI, so a green local run means a green pipeline.
 | Backend (pytest) | 110 | No — external services are faked at the provider boundary |
 | Frontend (Vitest) | 141 | No |
 | Go gateway | 40 | No — in-memory [miniredis](https://github.com/alicebob/miniredis) |
-| Go backtest service | 62 | No — in-memory miniredis |
+| Go backtest service | 68 | No — in-memory miniredis |
 | End-to-end (Playwright) | 18 | **Yes** — the full Docker stack |
 
 Run everything except the end-to-end suite:
@@ -288,7 +289,7 @@ Run everything except the end-to-end suite:
 cd src/backend  && uv run pytest
 cd src/frontend && npm run lint && npm test
 cd src/gateway  && go test ./...
-cd src/backtest && go test ./...
+cd src/backtest && go test -race ./...
 ```
 
 ### Coverage gates
@@ -381,18 +382,23 @@ go test ./tests/... -run TestHandleAPI_CacheHit -v   # a single test
 
 ### Go backtest service (Go test)
 
-62 tests — uses in-memory miniredis for the rate limiter; no real Redis required.
+68 tests — uses in-memory miniredis for the rate limiter; no real Redis required.
+Tests sit beside the code they cover.
 
 ```bash
 cd src/backtest
-go test ./...
 go test -race ./...
+golangci-lint run      # includes gosec; config in .golangci.yml
 ```
 
-Covers the Redis-backed rate limiter (per-IP budget, window expiry, shared
-across instances, atomic under concurrency), IP extraction, parameter
-validation, position intersection, P&L calculation, server timeouts, and the
-HTTP handler end-to-end.
+| Package | Covers |
+|---------|--------|
+| `internal/routes` | The run endpoint end-to-end, and golden responses: exact bytes for every strategy, two combinations and three errors (`testdata/golden`; regenerate with `go test ./internal/routes -run Golden -update` only when a change is meant to alter output) |
+| `internal/services/backtest` | Parameter validation and every range boundary, position intersection, P&L calculation |
+| `internal/services/strategy` | The SMA, RSI, MACD and VMACD signal generators |
+| `internal/middleware` | Rate limiter (per-IP budget, window expiry, shared across instances, atomic under concurrency, fails open), a spoofed `X-Forwarded-For` can't escape it, JWT checks (HS256 only, expiry required), access log with request id |
+| `internal/config` | Defaults and the startup checks |
+| `cmd/backtest` | Server timeouts |
 
 ### End-to-end (Playwright)
 

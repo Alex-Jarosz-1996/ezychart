@@ -1,16 +1,21 @@
-package main
+package middleware
 
 import (
 	"context"
-	"log"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
+// Backtest budget per client IP.
 const (
-	backtestRateLimit  = 10
-	backtestRateWindow = time.Minute
+	RateLimit  = 10
+	RateWindow = time.Minute
 )
 
 // allowScript increments a caller's counter and reports whether they are still
@@ -48,10 +53,11 @@ type RateLimiter struct {
 	rdb    *redis.Client
 	limit  int64
 	window time.Duration
+	logger *slog.Logger
 }
 
-func NewRateLimiter(rdb *redis.Client, limit int64, window time.Duration) *RateLimiter {
-	return &RateLimiter{rdb: rdb, limit: limit, window: window}
+func NewRateLimiter(rdb *redis.Client, limit int64, window time.Duration, logger *slog.Logger) *RateLimiter {
+	return &RateLimiter{rdb: rdb, limit: limit, window: window, logger: logger}
 }
 
 // Allow reports whether ip may make another request in the current window.
@@ -65,7 +71,7 @@ func (l *RateLimiter) Allow(ctx context.Context, ip string) bool {
 		ctx, l.rdb, []string{rateKey(ip)}, l.limit, int64(l.window.Seconds()),
 	).Int64()
 	if err != nil {
-		log.Printf("rate limit check failed for %s, allowing request: %v", ip, err)
+		l.logger.WarnContext(ctx, "rate limit check failed, allowing request", "ip", ip, "error", err)
 		return true
 	}
 	return allowed == 1
@@ -73,4 +79,40 @@ func (l *RateLimiter) Allow(ctx context.Context, ip string) bool {
 
 func rateKey(ip string) string {
 	return "btrate:" + ip
+}
+
+// allower decides whether a client may make another request.
+type allower interface {
+	Allow(ctx context.Context, ip string) bool
+}
+
+// RateLimitByIP rejects a client's requests with 429 once it exceeds limiter's
+// budget.
+func RateLimitByIP(limiter allower, next http.Handler) http.Handler {
+	retryAfter := strconv.Itoa(int(RateWindow.Seconds()))
+	message := fmt.Sprintf("rate limit exceeded (%d per %s)", RateLimit, RateWindow)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !limiter.Allow(r.Context(), ClientIP(r)) {
+			w.Header().Set("Retry-After", retryAfter)
+			WriteJSONError(w, message, http.StatusTooManyRequests)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// ClientIP is the caller's address. Only X-Real-IP is trusted: nginx sets it
+// from the connection, overwriting anything the client sent. X-Forwarded-For
+// is client-controlled, so honouring it would let a caller pick a fresh IP,
+// and a fresh budget, on every request.
+func ClientIP(r *http.Request) string {
+	if ip := r.Header.Get("X-Real-IP"); ip != "" {
+		return ip
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }

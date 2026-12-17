@@ -1,9 +1,9 @@
-package strategies_test
+package strategy_test
 
 import (
 	"testing"
 
-	"backtest/strategies"
+	"backtest/internal/services/strategy"
 )
 
 func TestVMACDUniformVolume(t *testing.T) {
@@ -21,7 +21,7 @@ func TestVMACDUniformVolume(t *testing.T) {
 		volumes[i] = 1_000_000
 	}
 
-	trades := strategies.VMACD(closes, volumes, 12, 26, 9)
+	trades := strategy.VMACD(closes, volumes, 12, 26, 9)
 	for _, tr := range trades {
 		if tr.BuyIdx >= tr.SellIdx {
 			t.Errorf("buy index %d must be before sell index %d", tr.BuyIdx, tr.SellIdx)
@@ -39,7 +39,7 @@ func TestVMACDInvalidParams(t *testing.T) {
 		{12, 26, 0}, // zero signal
 	}
 	for _, c := range cases {
-		trades := strategies.VMACD(closes, volumes, c.fast, c.slow, c.signal)
+		trades := strategy.VMACD(closes, volumes, c.fast, c.slow, c.signal)
 		if len(trades) != 0 {
 			t.Errorf("VMACD(%d,%d,%d): expected empty, got %d trades", c.fast, c.slow, c.signal, len(trades))
 		}
@@ -49,7 +49,7 @@ func TestVMACDInvalidParams(t *testing.T) {
 func TestVMACDMismatchedSlices(t *testing.T) {
 	closes := make([]float64, 50)
 	volumes := make([]float64, 40) // different length
-	trades := strategies.VMACD(closes, volumes, 12, 26, 9)
+	trades := strategy.VMACD(closes, volumes, 12, 26, 9)
 	if len(trades) != 0 {
 		t.Errorf("expected empty trades for mismatched slice lengths, got %d", len(trades))
 	}
@@ -62,5 +62,5 @@ func TestVMACDZeroVolume(t *testing.T) {
 		closes[i] = 100 + float64(i%10)
 	}
 	volumes := make([]float64, 80) // all zero
-	_ = strategies.VMACD(closes, volumes, 12, 26, 9)
+	_ = strategy.VMACD(closes, volumes, 12, 26, 9)
 }

@@ -1,4 +1,5 @@
-package main
+// Package models holds the JSON shapes of the backtest API.
+package models
 
 // PricePoint is a single EOD bar sent from the frontend.
 type PricePoint struct {

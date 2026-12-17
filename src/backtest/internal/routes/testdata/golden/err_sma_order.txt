@@ -1,0 +1,2 @@
+400
+{"error":"sma short_period must be less than long_period"}

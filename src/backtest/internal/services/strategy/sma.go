@@ -1,4 +1,4 @@
-package strategies
+package strategy
 
 // Trade is a completed buy/sell pair represented as indices into the prices slice.
 type Trade struct {

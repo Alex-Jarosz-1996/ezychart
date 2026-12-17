@@ -1,9 +1,9 @@
-package strategies_test
+package strategy_test
 
 import (
 	"testing"
 
-	"backtest/strategies"
+	"backtest/internal/services/strategy"
 )
 
 func TestRSITradeOrder(t *testing.T) {
@@ -16,7 +16,7 @@ func TestRSITradeOrder(t *testing.T) {
 		closes[i] = closes[29] + float64(i-29)*2 // recovery drives RSI high
 	}
 
-	trades := strategies.RSI(closes, 14, 70, 30)
+	trades := strategy.RSI(closes, 14, 70, 30)
 	for _, tr := range trades {
 		if tr.BuyIdx >= tr.SellIdx {
 			t.Errorf("buy index %d must be before sell index %d", tr.BuyIdx, tr.SellIdx)
@@ -29,7 +29,7 @@ func TestRSIInvalidParams(t *testing.T) {
 
 	cases := []int{0, 5, 10}
 	for _, period := range cases {
-		trades := strategies.RSI(closes, period, 70, 30)
+		trades := strategy.RSI(closes, period, 70, 30)
 		if len(trades) != 0 {
 			t.Errorf("RSI(period=%d): expected empty trades for invalid params, got %d", period, len(trades))
 		}
@@ -42,7 +42,7 @@ func TestRSIFlatPrices(t *testing.T) {
 	for i := range closes {
 		closes[i] = 50
 	}
-	trades := strategies.RSI(closes, 14, 70, 30)
+	trades := strategy.RSI(closes, 14, 70, 30)
 	if len(trades) != 0 {
 		t.Errorf("expected no trades for flat prices, got %d", len(trades))
 	}

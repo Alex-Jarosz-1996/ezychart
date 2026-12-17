@@ -57,7 +57,7 @@ repos:
 
       - id: gotest-backtest
         name: go test (backtest)
-        entry: bash -c 'cd src/backtest && go test ./...'
+        entry: bash -c 'cd src/backtest && go vet ./... && go test -race ./...'
         language: system
         files: ^src/backtest/
         pass_filenames: false

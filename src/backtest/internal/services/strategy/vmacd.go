@@ -1,4 +1,4 @@
-package strategies
+package strategy
 
 // VMACD runs a volume-weighted MACD strategy. Fast and slow lines are computed
 // as VWMA (volume-weighted moving average) instead of EMA, giving more weight

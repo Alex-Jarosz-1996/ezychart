@@ -1,4 +1,4 @@
-package strategies
+package strategy
 
 // RSI runs an RSI overbought/oversold strategy on closing prices using
 // Wilder's smoothed moving average. A position is opened when RSI rises

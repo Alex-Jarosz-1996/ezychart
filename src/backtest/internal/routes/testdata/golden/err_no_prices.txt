@@ -1,0 +1,2 @@
+400
+{"error":"prices must not be empty"}

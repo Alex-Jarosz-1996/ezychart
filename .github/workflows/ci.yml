@@ -92,7 +92,12 @@ jobs:
       - run: govulncheck ./...
         working-directory: src/backtest
 
-      - run: go test ./...
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+          working-directory: src/backtest
+
+      - run: go test -race ./...
         working-directory: src/backtest
 
   build-docker:

@@ -1,4 +1,4 @@
-package strategies
+package strategy
 
 // EMA computes the exponential moving average of data using the standard
 // multiplier k = 2/(period+1). The first valid value is seeded with the

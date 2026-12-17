@@ -1,4 +1,4 @@
-package strategies
+package strategy
 
 // crossovers opens a position when line crosses above signal and closes it when
 // line crosses back below, scanning from index start (which must be at least 1

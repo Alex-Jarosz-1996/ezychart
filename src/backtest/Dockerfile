@@ -1,9 +1,9 @@
-FROM golang:1.26-alpine AS builder
+FROM golang:1.26.12-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -o backtest .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -o backtest ./cmd/backtest
 
 FROM alpine:3.19
 WORKDIR /app

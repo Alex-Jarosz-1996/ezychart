@@ -4,7 +4,7 @@ Applies `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md` (backend, frontend, go,
 react, testing, security) to EzyChart, **including the "new project" migrations**, without
 changing what the app does for its user.
 
-Status: Phases 0 and 1 done on branch `rules-migration`. Next: Phase 2 (backtest).
+Status: Phases 0–2 done on branch `rules-migration`. Next: Phase 3 (gateway).
 
 ## Decisions (agreed 2026-12-17)
 
@@ -129,6 +129,41 @@ Fixes:
 - Edge: every boundary on the parameter ranges.
 - Failure: a bad token gives 401 and the rate limit gives 429; a spoofed `X-Forwarded-For` doesn't escape the limit.
 - Verified by: `go test -race ./...` and `golangci-lint run`.
+
+**Done (2026-12-17).**
+- Layout: `cmd/backtest` (composition root: config, Redis, server, graceful shutdown),
+  `internal/config`, `internal/models`, `internal/middleware` (JWT, rate limit, access log,
+  JSON errors), `internal/routes`, `internal/services/backtest` (request checks, strategy
+  resolution, results; no HTTP) and `internal/services/strategy` (was `strategies`).
+- Golden responses were recorded from the old handler before any code moved, and all 11 match
+  byte for byte afterwards. A deliberately changed golden file makes the test fail, so it isn't
+  passing vacuously.
+- Tests: 62 → 68 top-level, none removed. `TestClientIP_XForwardedFor` became
+  `TestClientIP_IgnoresXForwardedFor`: the old test asserted the behaviour this phase removes.
+- Checks: `go vet`, `go test -race`, golangci-lint v2.16.0 with gosec (0 issues), govulncheck
+  (no vulnerabilities), `docker compose build`, and a live run under compose with the real
+  `.env`: health 200, no token 401, token without `exp` 401, valid run 200, bad params 400,
+  JSON logs with request id, runs as `appuser`, exits 0 on SIGTERM.
+
+Behaviour changes:
+- `X-Forwarded-For` is ignored for rate limiting. It's client-controlled, so before this a caller
+  could send a new value with every request and never be limited.
+- Tokens must be HS256 and carry `exp`. Before, any HMAC algorithm was accepted, and a token
+  without `exp` never expired. The backend already issues HS256 tokens with `exp`, so real logins
+  are unaffected. `iss`/`aud` come in Phase 4, together with the backend.
+- `JWT_SECRET` must be at least 32 characters (the real one is 64; `.env.example` generates 64).
+- Access logs: one JSON line per request, carrying the gateway's `X-Request-ID` (or a new one
+  from `crypto/rand`). `/health` isn't logged.
+- The startup log no longer prints the Redis URL. In compose that URL contains `REDIS_PASSWORD`.
+- Go 1.26.9 → 1.26.12. govulncheck reported standard-library vulnerabilities in 1.26.9, one of
+  them reachable from this service (GO-2026-6859, a `MaxBytesReader` race that crashes the
+  server). CI installs the exact version in `go.mod`, so its govulncheck step fails on `main`
+  as well. The Dockerfile pins `golang:1.26.12-alpine`.
+
+Deviation from the plan: `REDIS_URL` still defaults to `localhost:6379`, as before, instead of
+being required. The service already fails fast if Redis doesn't answer at startup, and inside a
+container `localhost` has no Redis, so a missing `REDIS_URL` in production still stops the
+service. Local `go run` keeps working without it.
 
 ### Phase 3: Gateway (Go)
 Migrations: `cmd/gateway/main.go` plus `internal/{config,routes,middleware,cache,quota,proxy}`
