@@ -74,7 +74,12 @@ jobs:
       - run: govulncheck ./...
         working-directory: src/gateway
 
-      - run: go test ./...
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+          working-directory: src/gateway
+
+      - run: go test -race ./...
         working-directory: src/gateway
 
   test-backtest:

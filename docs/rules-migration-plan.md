@@ -4,7 +4,7 @@ Applies `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md` (backend, frontend, go,
 react, testing, security) to EzyChart, **including the "new project" migrations**, without
 changing what the app does for its user.
 
-Status: Phases 0–2 done on branch `rules-migration`. Next: Phase 3 (gateway).
+Status: Phases 0–3 done on branch `rules-migration`. Next: Phase 4 (cookie auth).
 
 ## Decisions (agreed 2026-12-17)
 
@@ -179,6 +179,49 @@ Fixes:
 - Edge: a streamed chat response lasts longer than `WriteTimeout`; a cache hit still requires auth.
 - Failure: Redis down still lets requests through (fail open), logged once.
 - Verified by: `go test -race ./...` and `golangci-lint run`.
+
+**Done (2026-12-17).**
+- Layout: `cmd/gateway` (composition root), `internal/config`, `internal/models` (`RouteRule`,
+  `QuotaStatus`), `internal/cache`, `internal/quota` (budgets, atomic reserve and release,
+  status), `internal/proxy` (both reverse proxies), `internal/routes` (route table, gateway
+  handler, mux), `internal/middleware` (JWT, access log with request ids, write-deadline
+  extension) and `internal/httpjson`. The Lua quota scripts and the route table are unchanged.
+- Tests: 40 → 51 top-level. Every old test still exists under its own name except
+  `TestWriteTimeoutStaysUnsetForSSE`, which asserted the design this phase replaces. Two
+  real-server tests take its place and protect what it protected:
+  `TestChatStreamOutlastsWriteTimeout` (removing the deadline extension makes it fail, with
+  2 of 5 events delivered) and `TestOtherRoutesAreCutAtWriteTimeout`.
+- Test setup changes forced by the split, none weakening an assertion: tests seed quota
+  counters by writing them into miniredis instead of calling `IncrQuota` 250 times;
+  `IncrQuota`/`IncrFrontDoorQuota` moved into a test file because production never called them
+  (it only reserves and releases); quota status assertions read struct fields instead of map keys.
+- Checks: `go vet`, `go test -race`, golangci-lint v2.16.0 with gosec (0 issues; one G705
+  "XSS" false positive suppressed with its reason: cached JSON served as `application/json`),
+  govulncheck (no vulnerabilities), `docker compose build`, and a live run of the full stack
+  with the real `.env`. Through the gateway: health 200; no token 401; wrong password 401;
+  login 200; live quote 200, then `X-Cache: HIT`; quota status 200; backtest 200; chat streams
+  SSE ending in `[DONE]`. Through nginx: `/` 200 and `/api/*` without a token 401. The request
+  id reached the backend's logs; the gateway runs as `appuser` and exits 0 on SIGTERM.
+
+Behaviour changes:
+- `WriteTimeout` is 60s (it was unset). `/api/chat` extends its own deadline to 5 minutes;
+  nginx's 60s on that route is an idle timeout, so it doesn't bound a stream that keeps sending.
+- Tokens must be HS256 and carry `exp`, as in the backtest service. `JWT_SECRET` must be at
+  least 32 characters; `FASTAPI_URL` and `BACKTEST_URL` must be absolute http(s) URLs.
+- Request ids come from `crypto/rand`, and every log line written during a request carries
+  its `request_id`, including proxy errors, which didn't carry one before.
+- `/api/quota/status` returns 503 `{"error":"quota status unavailable"}` when Redis can't be
+  read. Before, it reported zero usage. The frontend doesn't call this endpoint. The JSON on
+  success is byte-identical to before.
+- A failed cache read is logged and treated as a miss (it was silent).
+- The startup log no longer prints the Redis URL (it contains `REDIS_PASSWORD`).
+- Go 1.26.9 → 1.26.12: govulncheck reported six reachable standard-library vulnerabilities,
+  including GO-2026-7052 in `ReverseProxy`, which the gateway is built on.
+
+Found, not changed (pre-existing):
+- While Redis is down, each gateway request waits about 5s before succeeding. go-redis retries
+  each call with backoff, and a proxied request makes three calls. Requests still fail open as
+  designed, just slowly. Tuning `MaxRetries` or the dial timeout is a separate decision.
 
 ### Phase 4: Cookie auth across all services
 - Login sets a `__Host-` httpOnly, `Secure`, `SameSite=Strict` cookie (24 h, decision 3).

@@ -50,7 +50,7 @@ repos:
 
       - id: gotest-gateway
         name: go test (gateway)
-        entry: bash -c 'cd src/gateway && go test ./...'
+        entry: bash -c 'cd src/gateway && go vet ./... && go test -race ./...'
         language: system
         files: ^src/gateway/
         pass_filenames: false

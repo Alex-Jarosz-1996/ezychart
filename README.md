@@ -225,10 +225,13 @@ fuser -k 8000/tcp
 
 ```bash
 cd src/gateway
-FASTAPI_URL=http://localhost:8000 REDIS_URL=localhost:6379 go run .
+JWT_SECRET=<same_value_as_backend_env> FASTAPI_URL=http://localhost:8000 REDIS_URL=localhost:6379 go run ./cmd/gateway
 ```
 
-Listens on `:8080`. The backend must be running first.
+Listens on `:8080` and logs JSON to stdout, each line tagged with the request id
+it forwards upstream in `X-Request-ID`. The backend must be running first. The
+gateway exits at startup if Redis doesn't answer, if `JWT_SECRET` is shorter than
+32 characters, or if `FASTAPI_URL` or `BACKTEST_URL` isn't an absolute http(s) URL.
 
 ```bash
 # Kill a stale process
@@ -272,14 +275,14 @@ App: `http://localhost:5173`
 
 ## Testing
 
-377 tests across five suites. Everything below is also run by the pre-commit
+388 tests across five suites. Everything below is also run by the pre-commit
 hooks and by CI, so a green local run means a green pipeline.
 
 | Suite | Tests | Needs a running stack? |
 |-------|-------|------------------------|
 | Backend (pytest) | 110 | No — external services are faked at the provider boundary |
 | Frontend (Vitest) | 141 | No |
-| Go gateway | 40 | No — in-memory [miniredis](https://github.com/alicebob/miniredis) |
+| Go gateway | 51 | No — in-memory [miniredis](https://github.com/alicebob/miniredis) |
 | Go backtest service | 68 | No — in-memory miniredis |
 | End-to-end (Playwright) | 18 | **Yes** — the full Docker stack |
 
@@ -288,7 +291,7 @@ Run everything except the end-to-end suite:
 ```bash
 cd src/backend  && uv run pytest
 cd src/frontend && npm run lint && npm test
-cd src/gateway  && go test ./...
+cd src/gateway  && go test -race ./...
 cd src/backtest && go test -race ./...
 ```
 
@@ -364,21 +367,25 @@ npm run test:watch  # watch mode, no coverage
 
 ### Go gateway (Go test)
 
-40 tests — uses an in-memory miniredis server; no real Redis required.
+51 tests — uses an in-memory miniredis server; no real Redis required. Tests sit
+beside the code they cover.
 
 ```bash
 cd src/gateway
-go test ./...
 go test -race ./...                       # the quota logic is concurrent
-go test ./tests/... -run TestHandleAPI_CacheHit -v   # a single test
+go test ./internal/routes -run TestHandleAPI_CacheHit -v   # a single test
+golangci-lint run                         # includes gosec; config in .golangci.yml
 ```
 
-| File | Tests | What it covers |
-|------|-------|---------------|
-| `main_test.go` | 11 | Route auth (including cached responses), CORS preflight, server timeouts |
-| `tests/handler_test.go` | 17 | Proxy passthrough, cache hit/miss, atomic quota reservation and release |
-| `tests/cache_test.go` | 11 | Redis cache get/set/expiry, quota counters, `AllQuotaStatus` |
-| `tests/config_test.go` | 1 | `RuleFor()` maps every route prefix to the correct API and cache TTL |
+| Package | Tests | What it covers |
+|---------|-------|---------------|
+| `internal/routes` | 27 | Route auth (including cached responses), CORS preflight, proxy passthrough, cache hit/miss, atomic quota reservation and release, behaviour with Redis down, `RuleFor()` route table, request id on proxy error logs |
+| `internal/quota` | 9 | Quota counters and windows, release never goes negative, quota status |
+| `internal/cache` | 3 | Redis cache get/set/expiry |
+| `internal/proxy` | 1 | Both proxies bound the time to response headers |
+| `internal/middleware` | 4 | JWT checks (HS256 only, expiry required), access log and request ids, write-deadline extension |
+| `internal/config` | 3 | Defaults and the startup checks |
+| `cmd/gateway` | 4 | Server timeouts, slow-header connections, a chat stream outlasting `WriteTimeout` while other routes stay bounded by it |
 
 ### Go backtest service (Go test)
 

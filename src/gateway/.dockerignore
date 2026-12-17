@@ -1,6 +1,7 @@
 .env
 .env.*
-gateway
-tests
+/gateway
+**/*_test.go
+.golangci.yml
 .git
 *.md

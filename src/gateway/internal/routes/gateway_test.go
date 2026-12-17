@@ -1,4 +1,4 @@
-package core_test
+package routes
 
 import (
 	"context"
@@ -7,17 +7,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"sync"
 	"testing"
 	"time"
 
-	"gateway/core"
+	"gateway/internal/quota"
 )
 
 func TestHandleQuotaStatus(t *testing.T) {
-	gw, _ := newTestGateway(t)
+	gw := newTestGateway(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/quota/status", nil)
 	w := httptest.NewRecorder()
@@ -31,7 +29,7 @@ func TestHandleQuotaStatus(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 		t.Fatalf("invalid JSON: %v", err)
 	}
-	for api := range core.Quotas {
+	for api := range quota.Budgets {
 		if _, ok := result[api]; !ok {
 			t.Errorf("api %q missing from quota status response", api)
 		}
@@ -39,7 +37,7 @@ func TestHandleQuotaStatus(t *testing.T) {
 }
 
 func TestHandleAPI_ProxiesToUpstream(t *testing.T) {
-	gw, _ := newTestGateway(t)
+	gw := newTestGateway(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/quote/AAPL", nil)
 	w := httptest.NewRecorder()
@@ -54,12 +52,12 @@ func TestHandleAPI_ProxiesToUpstream(t *testing.T) {
 }
 
 func TestHandleAPI_CacheHit(t *testing.T) {
-	gw, upstream := newTestGateway(t)
+	gw := newTestGateway(t)
 	upstreamCalls := 0
-	upstream.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gw.upstream.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamCalls++
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"c":150.0}`))
+		_, _ = w.Write([]byte(`{"c":150.0}`))
 	})
 
 	// First request populates the cache.
@@ -80,14 +78,11 @@ func TestHandleAPI_CacheHit(t *testing.T) {
 }
 
 func TestHandleAPI_QuotaExceeded(t *testing.T) {
-	gw, _ := newTestGateway(t)
-	ctx := context.Background()
+	gw := newTestGateway(t)
 
 	// Exhaust the FMP quota.
-	q := core.Quotas["fmp"]
-	for i := int64(0); i < q.Limit; i++ {
-		gw.Store.IncrQuota(ctx, "fmp", q.Window)
-	}
+	q := quota.Budgets["fmp"]
+	gw.setCount(t, quota.Key("fmp", q.Window), q.Limit)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/chart/eod/AAPL", nil)
 	w := httptest.NewRecorder()
@@ -107,17 +102,17 @@ func TestHandleAPI_QuotaExceeded(t *testing.T) {
 }
 
 func TestHandleAPI_CacheBypassesQuotaCheck(t *testing.T) {
-	gw, _ := newTestGateway(t)
+	gw := newTestGateway(t)
 	ctx := context.Background()
 
 	// Pre-populate the cache.
-	gw.Store.SetCache(ctx, "/api/chart/eod/AAPL", "", `{"data":"cached"}`, time.Hour)
+	if err := gw.responses.Set(ctx, "/api/chart/eod/AAPL", "", `{"data":"cached"}`, time.Hour); err != nil {
+		t.Fatal(err)
+	}
 
 	// Exhaust the FMP quota.
-	q := core.Quotas["fmp"]
-	for i := int64(0); i < q.Limit; i++ {
-		gw.Store.IncrQuota(ctx, "fmp", q.Window)
-	}
+	q := quota.Budgets["fmp"]
+	gw.setCount(t, quota.Key("fmp", q.Window), q.Limit)
 
 	// Cache hit should return 200 even with quota exhausted.
 	req := httptest.NewRequest(http.MethodGet, "/api/chart/eod/AAPL", nil)
@@ -133,7 +128,7 @@ func TestHandleAPI_CacheBypassesQuotaCheck(t *testing.T) {
 }
 
 func TestHandleAPI_AuthBypassesCache(t *testing.T) {
-	gw, _ := newTestGateway(t)
+	gw := newTestGateway(t)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
 	w := httptest.NewRecorder()
@@ -145,7 +140,7 @@ func TestHandleAPI_AuthBypassesCache(t *testing.T) {
 }
 
 func TestHandleAPI_UnknownPath(t *testing.T) {
-	gw, _ := newTestGateway(t)
+	gw := newTestGateway(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/unknown/endpoint", nil)
 	w := httptest.NewRecorder()
@@ -159,14 +154,11 @@ func TestHandleAPI_UnknownPath(t *testing.T) {
 // --- Front door quota handler tests ---
 
 func TestHandleAPI_FrontDoorQuotaExceeded(t *testing.T) {
-	gw, _ := newTestGateway(t)
-	ctx := context.Background()
+	gw := newTestGateway(t)
 
 	// Exhaust the FMP front door quota (200), leaving real quota (250) intact.
-	q := core.Quotas["fmp"]
-	for i := int64(0); i < q.FrontDoorLimit; i++ {
-		gw.Store.IncrFrontDoorQuota(ctx, "fmp", q.Window)
-	}
+	q := quota.Budgets["fmp"]
+	gw.setCount(t, quota.FrontDoorKey("fmp", q.Window), q.FrontDoorLimit)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/chart/eod/AAPL", nil)
 	w := httptest.NewRecorder()
@@ -189,15 +181,13 @@ func TestHandleAPI_FrontDoorQuotaExceeded(t *testing.T) {
 }
 
 func TestHandleAPI_FrontDoorBlocksBeforeRealQuota(t *testing.T) {
-	gw, _ := newTestGateway(t)
+	gw := newTestGateway(t)
 	ctx := context.Background()
 
-	q := core.Quotas["fmp"]
+	q := quota.Budgets["fmp"]
 
 	// Exhaust only the front door quota; real quota has headroom.
-	for i := int64(0); i < q.FrontDoorLimit; i++ {
-		gw.Store.IncrFrontDoorQuota(ctx, "fmp", q.Window)
-	}
+	gw.setCount(t, quota.FrontDoorKey("fmp", q.Window), q.FrontDoorLimit)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/chart/eod/AAPL", nil)
 	w := httptest.NewRecorder()
@@ -209,13 +199,15 @@ func TestHandleAPI_FrontDoorBlocksBeforeRealQuota(t *testing.T) {
 	}
 
 	var body map[string]any
-	json.Unmarshal(w.Body.Bytes(), &body)
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
 	if body["error"] != "front door quota exhausted" {
 		t.Errorf("expected front door error, got: %v", body["error"])
 	}
 
 	// Verify real quota is untouched.
-	realUsed, _ := gw.Store.CheckQuota(ctx, "fmp", q.Window)
+	realUsed, _ := gw.quotas.Used(ctx, "fmp", q.Window)
 	if realUsed != 0 {
 		t.Errorf("real quota should be 0 (front door blocked first), got %d", realUsed)
 	}
@@ -224,15 +216,15 @@ func TestHandleAPI_FrontDoorBlocksBeforeRealQuota(t *testing.T) {
 // Both counters are consumed when the slot is reserved, up front — not after
 // the upstream responds.
 func TestHandleAPI_BothQuotasReservedOnRequest(t *testing.T) {
-	gw, _ := newTestGateway(t)
+	gw := newTestGateway(t)
 	ctx := context.Background()
 
 	req := httptest.NewRequest(http.MethodGet, "/api/chart/eod/AAPL", nil)
 	gw.HandleAPI(httptest.NewRecorder(), req)
 
-	q := core.Quotas["fmp"]
-	real, _ := gw.Store.CheckQuota(ctx, "fmp", q.Window)
-	fd, _ := gw.Store.CheckFrontDoorQuota(ctx, "fmp", q.Window)
+	q := quota.Budgets["fmp"]
+	real, _ := gw.quotas.Used(ctx, "fmp", q.Window)
+	fd, _ := gw.quotas.FrontDoorUsed(ctx, "fmp", q.Window)
 
 	if real != 1 {
 		t.Errorf("real quota=%d, want 1", real)
@@ -243,17 +235,17 @@ func TestHandleAPI_BothQuotasReservedOnRequest(t *testing.T) {
 }
 
 func TestHandleAPI_CacheBypassesFrontDoorQuota(t *testing.T) {
-	gw, _ := newTestGateway(t)
+	gw := newTestGateway(t)
 	ctx := context.Background()
 
 	// Pre-populate the cache.
-	gw.Store.SetCache(ctx, "/api/chart/eod/AAPL", "", `{"data":"cached"}`, time.Hour)
+	if err := gw.responses.Set(ctx, "/api/chart/eod/AAPL", "", `{"data":"cached"}`, time.Hour); err != nil {
+		t.Fatal(err)
+	}
 
 	// Exhaust the front door quota.
-	q := core.Quotas["fmp"]
-	for i := int64(0); i < q.FrontDoorLimit; i++ {
-		gw.Store.IncrFrontDoorQuota(ctx, "fmp", q.Window)
-	}
+	q := quota.Budgets["fmp"]
+	gw.setCount(t, quota.FrontDoorKey("fmp", q.Window), q.FrontDoorLimit)
 
 	// Cache hit should still return 200.
 	req := httptest.NewRequest(http.MethodGet, "/api/chart/eod/AAPL", nil)
@@ -273,13 +265,13 @@ func TestHandleAPI_CacheBypassesFrontDoorQuota(t *testing.T) {
 // otherwise every in-flight request reads the same pre-increment count, they
 // all decide there is headroom, and the provider's real ceiling is blown.
 func TestHandleAPI_ConcurrentRequestsDoNotOvershootQuota(t *testing.T) {
-	gw, _ := newTestGateway(t)
+	gw := newTestGateway(t)
 	ctx := context.Background()
 
 	// "massive" has the smallest limits (front door 4, real 5), keeping the
 	// test fast and the arithmetic obvious.
 	const api = "massive"
-	q := core.Quotas[api]
+	q := quota.Budgets[api]
 
 	const concurrent = 50
 	var wg sync.WaitGroup
@@ -318,7 +310,7 @@ func TestHandleAPI_ConcurrentRequestsDoNotOvershootQuota(t *testing.T) {
 			allowed, q.FrontDoorLimit)
 	}
 
-	used, _ := gw.Store.CheckQuota(ctx, api, q.Window)
+	used, _ := gw.quotas.Used(ctx, api, q.Window)
 	if used > q.Limit {
 		t.Errorf("quota counter reached %d, provider ceiling is %d — the real API limit was exceeded",
 			used, q.Limit)
@@ -329,17 +321,12 @@ func TestHandleAPI_ConcurrentRequestsDoNotOvershootQuota(t *testing.T) {
 // external API was demonstrably never called, so nothing was actually spent.
 // Without this, a backend outage would silently burn the day's allowance.
 func TestHandleAPI_ReservationReleasedWhenUpstreamUnreachable(t *testing.T) {
-	s, _ := newTestStore(t)
-
 	// A server that is closed before use gives a guaranteed connection failure.
 	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	target, err := url.Parse(dead.URL)
-	if err != nil {
-		t.Fatalf("parse url: %v", err)
-	}
+	target := mustParse(t, dead.URL)
 	dead.Close()
 
-	gw := core.NewGateway(s, core.NewProxy(target, s), core.NewBacktestProxy(target))
+	gw := newGatewayTo(t, target)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/options/AAPL", nil)
 	w := httptest.NewRecorder()
@@ -350,12 +337,12 @@ func TestHandleAPI_ReservationReleasedWhenUpstreamUnreachable(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	q := core.Quotas["massive"]
+	q := quota.Budgets["massive"]
 
-	if used, _ := s.CheckQuota(ctx, "massive", q.Window); used != 0 {
+	if used, _ := gw.quotas.Used(ctx, "massive", q.Window); used != 0 {
 		t.Errorf("real quota=%d, want 0 — reservation was not released", used)
 	}
-	if fd, _ := s.CheckFrontDoorQuota(ctx, "massive", q.Window); fd != 0 {
+	if fd, _ := gw.quotas.FrontDoorUsed(ctx, "massive", q.Window); fd != 0 {
 		t.Errorf("front door quota=%d, want 0 — reservation was not released", fd)
 	}
 }
@@ -364,18 +351,12 @@ func TestHandleAPI_ReservationReleasedWhenUpstreamUnreachable(t *testing.T) {
 // called the external API, so the reservation stands. Over-counting keeps us
 // under the provider's ceiling, which is the safe way to be wrong.
 func TestHandleAPI_ReservationKeptWhenUpstreamReturnsError(t *testing.T) {
-	s, _ := newTestStore(t)
-
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"detail":"upstream failed"}`, http.StatusInternalServerError)
 	}))
 	t.Cleanup(upstream.Close)
 
-	target, err := url.Parse(upstream.URL)
-	if err != nil {
-		t.Fatalf("parse url: %v", err)
-	}
-	gw := core.NewGateway(s, core.NewProxy(target, s), core.NewBacktestProxy(target))
+	gw := newGatewayTo(t, mustParse(t, upstream.URL))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/options/AAPL", nil)
 	w := httptest.NewRecorder()
@@ -386,64 +367,14 @@ func TestHandleAPI_ReservationKeptWhenUpstreamReturnsError(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	q := core.Quotas["massive"]
+	q := quota.Budgets["massive"]
 
-	if used, _ := s.CheckQuota(ctx, "massive", q.Window); used != 1 {
+	if used, _ := gw.quotas.Used(ctx, "massive", q.Window); used != 1 {
 		t.Errorf("real quota=%d, want 1 — a failed upstream call still consumes its reservation", used)
 	}
 }
 
-// Releasing must never drive a counter below zero, or a burst of upstream
-// failures after a window rollover would hand back quota that was never taken.
-func TestReleaseQuotaDoesNotGoNegative(t *testing.T) {
-	s, _ := newTestStore(t)
-	ctx := context.Background()
-	q := core.Quotas["massive"]
-
-	for i := 0; i < 3; i++ {
-		if err := s.ReleaseQuota(ctx, "massive", q.Window); err != nil {
-			t.Fatalf("release: %v", err)
-		}
-	}
-
-	if used, _ := s.CheckQuota(ctx, "massive", q.Window); used != 0 {
-		t.Errorf("real quota=%d, want 0", used)
-	}
-	if fd, _ := s.CheckFrontDoorQuota(ctx, "massive", q.Window); fd != 0 {
-		t.Errorf("front door quota=%d, want 0", fd)
-	}
-}
-
 // --- Outbound (transport) timeouts ---
-
-// http.DefaultTransport leaves ResponseHeaderTimeout at zero. Both proxies must
-// override it, or an upstream that accepts a connection and then goes quiet
-// pins the request open for as long as the client will wait.
-func TestProxyTransportsBoundResponseHeaders(t *testing.T) {
-	target, err := url.Parse("http://127.0.0.1:1")
-	if err != nil {
-		t.Fatalf("parse url: %v", err)
-	}
-	s, _ := newTestStore(t)
-
-	for name, proxy := range map[string]*httputil.ReverseProxy{
-		"api":      core.NewProxy(target, s),
-		"backtest": core.NewBacktestProxy(target),
-	} {
-		transport, ok := proxy.Transport.(*http.Transport)
-		if !ok {
-			t.Errorf("%s proxy: Transport is %T, want *http.Transport", name, proxy.Transport)
-			continue
-		}
-		if transport.ResponseHeaderTimeout == 0 {
-			t.Errorf("%s proxy: ResponseHeaderTimeout is unset — a hung upstream would never time out", name)
-		}
-		// Cloned from DefaultTransport, so the dial and TLS bounds must survive.
-		if transport.TLSHandshakeTimeout == 0 {
-			t.Errorf("%s proxy: TLSHandshakeTimeout lost when cloning DefaultTransport", name)
-		}
-	}
-}
 
 // An upstream that accepts the connection and never writes a response must
 // produce a 502, not hang. The timeout is shortened here to keep the test fast;
@@ -467,20 +398,13 @@ func TestProxyReturns502WhenUpstreamNeverResponds(t *testing.T) {
 			// Hold the connection open, writing nothing.
 			go func(c net.Conn) {
 				<-done
-				c.Close()
+				_ = c.Close()
 			}(conn)
 		}
 	}()
 
-	target, err := url.Parse("http://" + ln.Addr().String())
-	if err != nil {
-		t.Fatalf("parse url: %v", err)
-	}
-	s, _ := newTestStore(t)
-	proxy := core.NewProxy(target, s)
-	proxy.Transport.(*http.Transport).ResponseHeaderTimeout = 300 * time.Millisecond
-
-	gw := core.NewGateway(s, proxy, core.NewBacktestProxy(target))
+	gw := newGatewayTo(t, mustParse(t, "http://"+ln.Addr().String()))
+	gw.apiProxy.Transport.(*http.Transport).ResponseHeaderTimeout = 300 * time.Millisecond
 
 	req := httptest.NewRequest(http.MethodGet, "/api/options/AAPL", nil)
 	w := httptest.NewRecorder()
@@ -498,8 +422,42 @@ func TestProxyReturns502WhenUpstreamNeverResponds(t *testing.T) {
 
 	// A hung upstream never called the external API, so the reservation must
 	// have been handed back (same contract as an unreachable backend).
-	q := core.Quotas["massive"]
-	if used, _ := s.CheckQuota(context.Background(), "massive", q.Window); used != 0 {
+	q := quota.Budgets["massive"]
+	if used, _ := gw.quotas.Used(context.Background(), "massive", q.Window); used != 0 {
 		t.Errorf("real quota=%d, want 0 — reservation not released after upstream timeout", used)
+	}
+}
+
+// --- Redis unavailable ---
+
+// Quota status used to report zero usage when Redis could not be read. It now
+// says it does not know.
+func TestHandleQuotaStatus_RedisDownIs503(t *testing.T) {
+	gw := newTestGateway(t)
+	gw.redis.Close()
+
+	w := httptest.NewRecorder()
+	gw.HandleQuotaStatus(w, httptest.NewRequest(http.MethodGet, "/api/quota/status", nil))
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d, want 503", w.Code)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["error"] != "quota status unavailable" {
+		t.Errorf("body=%s, want the quota status error", w.Body.String())
+	}
+}
+
+// With Redis down a cacheable request is neither served from cache nor
+// refused: the cache read counts as a miss and quota fails open.
+func TestHandleAPI_RedisDownStillProxies(t *testing.T) {
+	gw := newTestGateway(t)
+	gw.redis.Close()
+
+	w := httptest.NewRecorder()
+	gw.HandleAPI(w, httptest.NewRequest(http.MethodGet, "/api/quote/AAPL", nil))
+
+	if w.Code != http.StatusOK || w.Header().Get("X-Cache") == "HIT" {
+		t.Fatalf("status=%d X-Cache=%q, want a proxied 200", w.Code, w.Header().Get("X-Cache"))
 	}
 }

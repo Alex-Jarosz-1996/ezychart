@@ -1,45 +1,42 @@
-package main
+package routes
 
 import (
-	"net"
+	"bytes"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/redis/go-redis/v9"
 
-	"gateway/core"
+	"gateway/internal/cache"
+	"gateway/internal/middleware"
+	"gateway/internal/proxy"
+	"gateway/internal/quota"
 )
+
+var testSecret = []byte("test-secret-that-is-at-least-32-bytes")
 
 // newTestMux builds the real gateway routing table backed by miniredis and a
 // fake upstream, and reports how many times the upstream was called.
 func newTestMux(t *testing.T) (*http.ServeMux, *int) {
 	t.Helper()
 
-	jwtSecret = []byte("test-secret")
-
-	mr := miniredis.RunT(t)
-	store := core.NewStore(mr.Addr())
-
 	calls := 0
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"symbol":"AAPL","c":150.0}`))
+		_, _ = w.Write([]byte(`{"symbol":"AAPL","c":150.0}`))
 	}))
 	t.Cleanup(upstream.Close)
 
-	target, err := url.Parse(upstream.URL)
-	if err != nil {
-		t.Fatalf("parse upstream URL: %v", err)
-	}
-
-	gw := core.NewGateway(store, core.NewProxy(target, store), core.NewBacktestProxy(target))
-	return newMux(gw), &calls
+	gw := newGatewayTo(t, mustParse(t, upstream.URL))
+	return NewMux(gw.Gateway, testSecret, discardLogger), &calls
 }
 
 func validToken(t *testing.T) string {
@@ -47,7 +44,7 @@ func validToken(t *testing.T) string {
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"exp": time.Now().Add(time.Hour).Unix(),
 	})
-	signed, err := token.SignedString(jwtSecret)
+	signed, err := token.SignedString(testSecret)
 	if err != nil {
 		t.Fatalf("sign token: %v", err)
 	}
@@ -186,66 +183,45 @@ func TestHealthIsPublic(t *testing.T) {
 	}
 }
 
-// --- Server timeouts ---
+// Errors logged deep in the proxy carry the id of the request that caused
+// them, so a 502 can be traced from the access log to its cause.
+func TestProxyErrorLogCarriesRequestID(t *testing.T) {
+	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	target := mustParse(t, dead.URL)
+	dead.Close()
 
-func TestServerTimeoutsAreConfigured(t *testing.T) {
-	srv := newServer(":0", http.NewServeMux())
+	var buf bytes.Buffer
+	logger := slog.New(middleware.WithRequestID(slog.NewJSONHandler(&buf, nil)))
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	responses, quotas := cache.New(rdb), quota.NewTracker(rdb)
+	gw := NewGateway(responses, quotas, proxy.NewAPI(target, responses, quotas, logger), proxy.NewBacktest(target, logger), logger)
+	handler := middleware.AccessLog(logger, NewMux(gw, testSecret, logger))
 
-	if srv.ReadHeaderTimeout != readHeaderTimeout {
-		t.Errorf("ReadHeaderTimeout=%v, want %v", srv.ReadHeaderTimeout, readHeaderTimeout)
+	req := httptest.NewRequest(http.MethodGet, "/api/quote/AAPL", nil)
+	req.Header.Set("Authorization", "Bearer "+validToken(t))
+	req.Header.Set("X-Request-ID", "trace-me")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status=%d, want 502", w.Code)
 	}
-	if srv.ReadTimeout != readTimeout {
-		t.Errorf("ReadTimeout=%v, want %v", srv.ReadTimeout, readTimeout)
+	found := false
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var line map[string]any
+		if err := json.Unmarshal([]byte(raw), &line); err != nil {
+			t.Fatalf("log line is not JSON: %v", err)
+		}
+		if line["msg"] == "proxy error" {
+			found = true
+			if line["request_id"] != "trace-me" {
+				t.Errorf("proxy error logged with request_id %v, want trace-me", line["request_id"])
+			}
+		}
 	}
-	if srv.IdleTimeout != idleTimeout {
-		t.Errorf("IdleTimeout=%v, want %v", srv.IdleTimeout, idleTimeout)
-	}
-}
-
-// WriteTimeout caps the entire response, so setting it would truncate the SSE
-// stream on /api/chat. This test exists to stop a well-meaning "complete the
-// timeouts" change from breaking streaming.
-func TestWriteTimeoutStaysUnsetForSSE(t *testing.T) {
-	srv := newServer(":0", http.NewServeMux())
-
-	if srv.WriteTimeout != 0 {
-		t.Errorf("WriteTimeout=%v, want 0 — a non-zero value truncates the /api/chat SSE stream", srv.WriteTimeout)
-	}
-}
-
-// A connection that opens and then dribbles headers must be dropped rather than
-// held open indefinitely. ReadHeaderTimeout is shortened here to keep the test
-// fast; the production value is asserted separately above.
-func TestSlowHeaderConnectionIsDropped(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-
-	srv := newServer(ln.Addr().String(), http.NewServeMux())
-	srv.ReadHeaderTimeout = 200 * time.Millisecond
-	go srv.Serve(ln) //nolint:errcheck — returns ErrServerClosed on Close
-	t.Cleanup(func() { srv.Close() })
-
-	conn, err := net.Dial("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	defer conn.Close()
-
-	// Request headers are never terminated, so the server is left waiting.
-	if _, err := conn.Write([]byte("GET /health HTTP/1.1\r\nHost: localhost\r\n")); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-
-	// With the timeout in place the server closes (or 408s) promptly. Without
-	// it this read blocks until the deadline below.
-	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	start := time.Now()
-	_, _ = conn.Read(make([]byte, 1))
-	elapsed := time.Since(start)
-
-	if elapsed > 3*time.Second {
-		t.Errorf("connection held open for %v — ReadHeaderTimeout did not fire", elapsed)
+	if !found {
+		t.Errorf("no proxy error logged: %s", buf.String())
 	}
 }

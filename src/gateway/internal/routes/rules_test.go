@@ -1,10 +1,8 @@
-package core_test
+package routes
 
 import (
 	"testing"
 	"time"
-
-	"gateway/core"
 )
 
 func TestRuleFor(t *testing.T) {
@@ -29,7 +27,7 @@ func TestRuleFor(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
-			rule, ok := core.RuleFor(tt.path)
+			rule, ok := RuleFor(tt.path)
 			if ok != tt.wantMatched {
 				t.Fatalf("RuleFor(%q) matched=%v, want %v", tt.path, ok, tt.wantMatched)
 			}
