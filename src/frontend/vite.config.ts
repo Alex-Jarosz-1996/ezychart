@@ -32,6 +32,7 @@ export default defineConfig({
       include: ['src/**/*.{ts,tsx}'],
       exclude: [
         'src/test/**',
+        'src/**/*.test.{ts,tsx}',
         'src/**/*.d.ts',
         // Bootstrap: three lines of createRoot with nothing to assert.
         'src/main.tsx',

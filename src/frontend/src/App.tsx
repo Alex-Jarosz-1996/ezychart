@@ -1,19 +1,19 @@
 import { useState, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { errorMessage, fetchAll, getSession, isUnauthorized, logout, type Financials, type Quote } from './api'
 import styles from './App.module.css'
-import { STORAGE_KEY, THEME_KEY } from './constants'
+import { COMPARE_TICKERS_KEY, THEME_KEY } from './constants/storageKeys'
 import { SearchBar } from './components/SearchBar'
-import { QuoteCard } from './components/SingleView/QuoteCard'
-import { MetricsGroup } from './components/SingleView/MetricsGroup'
-import { ReportedFinancials } from './components/SingleView/ReportedFinancials'
-import { CompareSearchBar } from './components/CompareView/CompareSearchBar'
-import { CompareTable, type CompareEntry } from './components/CompareView/CompareTable'
-import { StockChart } from './components/Chart/StockChart'
-import { OptionsChain } from './components/OptionsChain/OptionsChain'
-import { LoginPage } from './pages/LoginPage'
-import { ResearchPanel } from './components/Research/ResearchPanel'
-import { BacktestPanel } from './components/Backtest/BacktestPanel'
-import { SkeletonQuoteCard, SkeletonMetricsGroup } from './components/Skeleton'
+import { QuoteCard } from './features/quote/QuoteCard'
+import { MetricsGroup } from './features/quote/MetricsGroup'
+import { ReportedFinancials } from './features/quote/ReportedFinancials'
+import { CompareSearchBar } from './features/compare/CompareSearchBar'
+import { CompareTable, type CompareEntry } from './features/compare/CompareTable'
+import { StockChart } from './features/chart/StockChart'
+import { OptionsChain } from './features/options/OptionsChain'
+import { LoginPage } from './features/auth/LoginPage'
+import { ResearchPanel } from './features/research/ResearchPanel'
+import { BacktestPanel } from './features/backtest/BacktestPanel'
+import { SkeletonQuoteCard, SkeletonMetricsGroup } from './features/quote/Skeleton'
 import { usePersistedState } from './hooks/usePersistedState'
 
 const MAX_COMPARE = 10
@@ -78,7 +78,7 @@ export function App() {
   const [chartSymbol, setChartSymbol] = useState<string | null>(null)
   const [optionsSymbol, setOptionsSymbol] = useState<string | null>(null)
 
-  const [compareTickers, setCompareTickers] = usePersistedState<string[]>(STORAGE_KEY, [])
+  const [compareTickers, setCompareTickers] = usePersistedState<string[]>(COMPARE_TICKERS_KEY, [])
   const [compareData, setCompareData] = useState<Record<string, CompareEntry | undefined>>({})
 
   const handleLogout = () => {

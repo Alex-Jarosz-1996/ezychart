@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { MAX_SYMBOL_LENGTH } from '../constants'
+import { MAX_SYMBOL_LENGTH } from '../constants/symbol'
 import styles from './SearchBar.module.css'
 
 interface Props {
