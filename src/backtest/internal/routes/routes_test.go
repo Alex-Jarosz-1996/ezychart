@@ -21,10 +21,18 @@ import (
 
 var testSecret = []byte("test-secret-that-is-at-least-32-bytes")
 
+const testCSRF = "csrf-token-for-tests"
+
+// makeToken signs a valid session token whose CSRF claim is testCSRF.
 func makeToken(t *testing.T) string {
 	t.Helper()
+	now := time.Now()
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"exp": time.Now().Add(time.Hour).Unix(),
+		"iss":  "ezychart-backend",
+		"aud":  "ezychart",
+		"iat":  now.Unix(),
+		"exp":  now.Add(time.Hour).Unix(),
+		"csrf": testCSRF,
 	})
 	s, err := tok.SignedString(testSecret)
 	if err != nil {
@@ -33,13 +41,20 @@ func makeToken(t *testing.T) string {
 	return s
 }
 
+// withSession sends token as the session cookie, with its CSRF header, as the
+// browser does after logging in.
+func withSession(req *http.Request, token string) {
+	req.AddCookie(&http.Cookie{Name: middleware.SessionCookie, Value: token})
+	req.Header.Set(middleware.CSRFHeader, testCSRF)
+}
+
 func postRun(t *testing.T, body any, token string) *httptest.ResponseRecorder {
 	t.Helper()
 	b, _ := json.Marshal(body)
 	req := httptest.NewRequest(http.MethodPost, "/api/backtest/run", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		withSession(req, token)
 	}
 	w := httptest.NewRecorder()
 	authedRun().ServeHTTP(w, req)
@@ -49,7 +64,8 @@ func postRun(t *testing.T, body any, token string) *httptest.ResponseRecorder {
 // authedRun is the run handler behind authentication, as in NewMux but
 // without the rate limiter, which has tests of its own.
 func authedRun() http.Handler {
-	return middleware.RequireJWT(testSecret, &runHandler{logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return middleware.RequireSession(testSecret, logger, &runHandler{logger: logger})
 }
 
 func linearPrices(n int) []models.PricePoint {
@@ -83,7 +99,7 @@ func TestHandleRun_InvalidToken(t *testing.T) {
 func TestHandleRun_MethodNotAllowed(t *testing.T) {
 	tok := makeToken(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/backtest/run", nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
+	withSession(req, tok)
 	w := httptest.NewRecorder()
 	authedRun().ServeHTTP(w, req)
 	if w.Code != http.StatusMethodNotAllowed {
@@ -246,5 +262,15 @@ func TestHandleRun_ValidVMACD(t *testing.T) {
 	w := postRun(t, body, tok)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandleRun_WithoutCSRFHeaderIsForbidden(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/backtest/run", bytes.NewReader([]byte(`{}`)))
+	req.AddCookie(&http.Cookie{Name: middleware.SessionCookie, Value: makeToken(t)})
+	w := httptest.NewRecorder()
+	authedRun().ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", w.Code)
 	}
 }

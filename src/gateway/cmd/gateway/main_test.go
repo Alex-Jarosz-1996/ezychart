@@ -135,8 +135,14 @@ func startGateway(t *testing.T, writeTimeout time.Duration) string {
 // stream ended, cleanly or not.
 func readEvents(t *testing.T, baseURL, path string) (int, error) {
 	t.Helper()
+	const csrf = "csrf-token-for-tests"
+	now := time.Now()
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"exp": time.Now().Add(time.Hour).Unix(),
+		"iss":  "ezychart-backend",
+		"aud":  "ezychart",
+		"iat":  now.Unix(),
+		"exp":  now.Add(time.Hour).Unix(),
+		"csrf": csrf,
 	}).SignedString(testSecret)
 	if err != nil {
 		t.Fatalf("sign token: %v", err)
@@ -145,7 +151,8 @@ func readEvents(t *testing.T, baseURL, path string) (int, error) {
 	if err != nil {
 		t.Fatalf("new request: %v", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.AddCookie(&http.Cookie{Name: middleware.SessionCookie, Value: token})
+	req.Header.Set(middleware.CSRFHeader, csrf)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return 0, err

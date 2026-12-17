@@ -176,7 +176,7 @@ function MacdPanel({ indicatorKey, data, xAxis, labelFormatter }) {
   )
 }
 
-export default function StockChart({ symbol, token }) {
+export default function StockChart({ symbol }) {
   const [mode, setMode] = useState('eod')
   const [chartStyle, setChartStyle] = useState('line')
   const [range, setRange] = useState('1y')
@@ -194,8 +194,8 @@ export default function StockChart({ symbol, token }) {
     setError(null)
     try {
       const result = mode === 'eod'
-        ? await (chartStyle === 'candlestick' ? getCandlestickChart : getEODChart)(symbol, token, range)
-        : await getIntradayChart(symbol, token, timeInterval)
+        ? await (chartStyle === 'candlestick' ? getCandlestickChart : getEODChart)(symbol, range)
+        : await getIntradayChart(symbol, timeInterval)
       setData([...result.data].sort((a, b) => a.date.localeCompare(b.date)))
       setLastUpdated(Date.now())
     } catch (e) {
@@ -204,7 +204,7 @@ export default function StockChart({ symbol, token }) {
     } finally {
       setLoading(false)
     }
-  }, [symbol, token, mode, chartStyle, range, timeInterval])
+  }, [symbol, mode, chartStyle, range, timeInterval])
 
   useEffect(() => {
     setData(null)

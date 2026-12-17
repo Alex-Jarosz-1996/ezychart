@@ -32,3 +32,8 @@ linters:
       - path: _test\.go
         linters: [gosec]
         text: G304
+      # Cookies a test attaches to a request carry only a name and value;
+      # Secure, HttpOnly and SameSite exist only on cookies a server sets.
+      - path: _test\.go
+        linters: [gosec]
+        text: G124

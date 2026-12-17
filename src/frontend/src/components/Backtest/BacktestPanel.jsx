@@ -58,7 +58,7 @@ function NumberField({ label, value, min, max, onChange }) {
   )
 }
 
-export default function BacktestPanel({ token }) {
+export default function BacktestPanel() {
   const [symbol, setSymbol] = useState('')
   const [input, setInput] = useState('')
   const [selectedStrategies, setSelectedStrategies] = useState(['sma'])
@@ -98,7 +98,7 @@ export default function BacktestPanel({ token }) {
     setError(null)
     setResults(null)
     try {
-      const chart = await getCandlestickChart(symbol, token, HISTORY_RANGE)
+      const chart = await getCandlestickChart(symbol, HISTORY_RANGE)
       const prices = [...chart.data]
         .sort((a, b) => a.date.localeCompare(b.date))
         .map((p) => ({ date: p.date, close: p.close, volume: p.volume ?? 0 }))
@@ -106,7 +106,7 @@ export default function BacktestPanel({ token }) {
       setPriceData(prices)
 
       const selectedParams = Object.fromEntries(selectedStrategies.map((key) => [key, params[key]]))
-      const resp = await runBacktest(prices, selectedStrategies, selectedParams, token)
+      const resp = await runBacktest(prices, selectedStrategies, selectedParams)
       setResults(resp.results)
       setBuyAndHoldPct(resp.buy_and_hold_pct ?? null)
     } catch (e) {

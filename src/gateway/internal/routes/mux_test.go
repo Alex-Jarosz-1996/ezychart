@@ -39,16 +39,25 @@ func newTestMux(t *testing.T) (*http.ServeMux, *int) {
 	return NewMux(gw.Gateway, testSecret, discardLogger), &calls
 }
 
-func validToken(t *testing.T) string {
+const testCSRF = "csrf-token-for-tests"
+
+// withSession gives req a valid session cookie and its CSRF header, as the
+// browser sends them after logging in.
+func withSession(t *testing.T, req *http.Request) {
 	t.Helper()
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"exp": time.Now().Add(time.Hour).Unix(),
-	})
-	signed, err := token.SignedString(testSecret)
+	now := time.Now()
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"iss":  "ezychart-backend",
+		"aud":  "ezychart",
+		"iat":  now.Unix(),
+		"exp":  now.Add(time.Hour).Unix(),
+		"csrf": testCSRF,
+	}).SignedString(testSecret)
 	if err != nil {
 		t.Fatalf("sign token: %v", err)
 	}
-	return signed
+	req.AddCookie(&http.Cookie{Name: middleware.SessionCookie, Value: signed})
+	req.Header.Set(middleware.CSRFHeader, testCSRF)
 }
 
 func TestAPIRequiresAuth(t *testing.T) {
@@ -67,7 +76,7 @@ func TestAPIRejectsInvalidToken(t *testing.T) {
 	mux, _ := newTestMux(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/quote/AAPL", nil)
-	req.Header.Set("Authorization", "Bearer not-a-real-token")
+	req.AddCookie(&http.Cookie{Name: middleware.SessionCookie, Value: "not-a-real-token"})
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 
@@ -80,7 +89,7 @@ func TestAPIAllowsValidToken(t *testing.T) {
 	mux, calls := newTestMux(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/quote/AAPL", nil)
-	req.Header.Set("Authorization", "Bearer "+validToken(t))
+	withSession(t, req)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 
@@ -100,7 +109,7 @@ func TestCachedResponseIsNotServedWithoutAuth(t *testing.T) {
 
 	// Warm the cache with an authenticated request.
 	warm := httptest.NewRequest(http.MethodGet, "/api/quote/AAPL", nil)
-	warm.Header.Set("Authorization", "Bearer "+validToken(t))
+	withSession(t, warm)
 	mux.ServeHTTP(httptest.NewRecorder(), warm)
 	if *calls != 1 {
 		t.Fatalf("upstream calls=%d after warming, want 1", *calls)
@@ -108,7 +117,7 @@ func TestCachedResponseIsNotServedWithoutAuth(t *testing.T) {
 
 	// Confirm the cache is actually warm.
 	hit := httptest.NewRequest(http.MethodGet, "/api/quote/AAPL", nil)
-	hit.Header.Set("Authorization", "Bearer "+validToken(t))
+	withSession(t, hit)
 	hw := httptest.NewRecorder()
 	mux.ServeHTTP(hw, hit)
 	if hw.Header().Get("X-Cache") != "HIT" {
@@ -200,7 +209,7 @@ func TestProxyErrorLogCarriesRequestID(t *testing.T) {
 	handler := middleware.AccessLog(logger, NewMux(gw, testSecret, logger))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/quote/AAPL", nil)
-	req.Header.Set("Authorization", "Bearer "+validToken(t))
+	withSession(t, req)
 	req.Header.Set("X-Request-ID", "trace-me")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
@@ -223,5 +232,42 @@ func TestProxyErrorLogCarriesRequestID(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no proxy error logged: %s", buf.String())
+	}
+}
+
+// A write carrying the session cookie but no CSRF header is what a cross-site
+// form post looks like. It must stop at the gateway.
+func TestWriteWithoutCSRFHeaderIsRejectedBeforeUpstream(t *testing.T) {
+	mux, calls := newTestMux(t)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(`{}`))
+	withSession(t, req)
+	req.Header.Del(middleware.CSRFHeader)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status=%d, want 403", w.Code)
+	}
+	if *calls != 0 {
+		t.Errorf("upstream calls=%d, want 0", *calls)
+	}
+}
+
+// The backend answers these itself: session reports whether the caller is
+// logged in, so it must be reachable without a session.
+func TestSessionAndLogoutRoutesArePublic(t *testing.T) {
+	for _, tt := range []struct{ method, path string }{
+		{http.MethodGet, "/api/auth/session"},
+		{http.MethodPost, "/api/auth/logout"},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			mux, calls := newTestMux(t)
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(tt.method, tt.path, nil))
+			if *calls != 1 {
+				t.Errorf("upstream calls=%d, want 1 — the gateway must pass this to the backend", *calls)
+			}
+		})
 	}
 }

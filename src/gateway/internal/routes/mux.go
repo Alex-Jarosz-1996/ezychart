@@ -22,13 +22,13 @@ var publicAPIPrefixes = []string{"/api/auth/"}
 
 // NewMux wires the gateway's routes, including which require authentication.
 func NewMux(gw *Gateway, jwtSecret []byte, logger *slog.Logger) *http.ServeMux {
-	api := requireAuth(jwtSecret, http.HandlerFunc(gw.HandleAPI))
+	api := requireAuth(jwtSecret, logger, http.HandlerFunc(gw.HandleAPI))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.Handle("/api/quota/status", middleware.RequireJWT(jwtSecret, http.HandlerFunc(gw.HandleQuotaStatus)))
+	mux.Handle("/api/quota/status", middleware.RequireSession(jwtSecret, logger, http.HandlerFunc(gw.HandleQuotaStatus)))
 	mux.Handle(chatPath, middleware.ExtendWriteDeadline(logger, chatWriteTimeout, api))
 	mux.Handle("/api/", api)
 	return mux
@@ -42,8 +42,8 @@ func NewMux(gw *Gateway, jwtSecret []byte, logger *slog.Logger) *http.ServeMux {
 // CORS preflight is exempt because browsers never attach credentials to an
 // OPTIONS preflight. OPTIONS is not cacheable here (the cache is GET-only), so
 // letting it through exposes no data.
-func requireAuth(jwtSecret []byte, next http.Handler) http.Handler {
-	authed := middleware.RequireJWT(jwtSecret, next)
+func requireAuth(jwtSecret []byte, logger *slog.Logger, next http.Handler) http.Handler {
+	authed := middleware.RequireSession(jwtSecret, logger, next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodOptions || isPublicAPIPath(r.URL.Path) {
 			next.ServeHTTP(w, r)

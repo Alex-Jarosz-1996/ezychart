@@ -20,7 +20,7 @@ function formatTicker(ticker) {
   return `${underlying} ${month} ${day} ${year} ${strikeStr} ${contractType}`
 }
 
-export default function OptionsChain({ symbol, token, onUnauthorized }) {
+export default function OptionsChain({ symbol, onUnauthorized }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
@@ -41,7 +41,7 @@ export default function OptionsChain({ symbol, token, onUnauthorized }) {
     if (!symbol) return
     setLoading(true)
     setError(null)
-    fetchOptionsChain(symbol, token, strikePrice)
+    fetchOptionsChain(symbol, strikePrice)
       .then(setData)
       .catch((e) => {
         if (e.status === 401) {
@@ -51,7 +51,7 @@ export default function OptionsChain({ symbol, token, onUnauthorized }) {
         setError(e.message)
       })
       .finally(() => setLoading(false))
-  }, [symbol, token, strikePrice, onUnauthorized])
+  }, [symbol, strikePrice, onUnauthorized])
 
   const handleStrikeSubmit = (e) => {
     e.preventDefault()

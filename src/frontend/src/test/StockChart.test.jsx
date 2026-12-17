@@ -29,7 +29,7 @@ describe('StockChart', () => {
   it('shows loading state while fetching', () => {
     vi.spyOn(api, 'getEODChart').mockReturnValue(new Promise(() => {}))
 
-    render(<StockChart symbol="AAPL" token="tok" />)
+    render(<StockChart symbol="AAPL" />)
 
     expect(screen.getByText(/loading/i)).toBeInTheDocument()
   })
@@ -37,7 +37,7 @@ describe('StockChart', () => {
   it('renders EOD chart data after load', async () => {
     vi.spyOn(api, 'getEODChart').mockResolvedValue(MOCK_EOD)
 
-    render(<StockChart symbol="AAPL" token="tok" />)
+    render(<StockChart symbol="AAPL" />)
 
     await waitFor(() => expect(screen.queryByText(/loading/i)).not.toBeInTheDocument())
     expect(screen.getByText(/price chart/i)).toBeInTheDocument()
@@ -46,7 +46,7 @@ describe('StockChart', () => {
   it('shows error message on API failure', async () => {
     vi.spyOn(api, 'getEODChart').mockRejectedValue(new Error('FMP API unreachable'))
 
-    render(<StockChart symbol="AAPL" token="tok" />)
+    render(<StockChart symbol="AAPL" />)
 
     await waitFor(() => expect(screen.getByText(/FMP API unreachable/i)).toBeInTheDocument())
   })
@@ -55,18 +55,18 @@ describe('StockChart', () => {
     vi.spyOn(api, 'getEODChart').mockResolvedValue(MOCK_EOD)
     const intradaySpy = vi.spyOn(api, 'getIntradayChart').mockResolvedValue(MOCK_INTRADAY)
 
-    render(<StockChart symbol="AAPL" token="tok" />)
+    render(<StockChart symbol="AAPL" />)
     await waitFor(() => expect(screen.queryByText(/loading/i)).not.toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: /intraday/i }))
 
-    await waitFor(() => expect(intradaySpy).toHaveBeenCalledWith('AAPL', 'tok', 'minute'))
+    await waitFor(() => expect(intradaySpy).toHaveBeenCalledWith('AAPL', 'minute'))
   })
 
   it('calls refresh when refresh button is clicked', async () => {
     const eodSpy = vi.spyOn(api, 'getEODChart').mockResolvedValue(MOCK_EOD)
 
-    render(<StockChart symbol="AAPL" token="tok" />)
+    render(<StockChart symbol="AAPL" />)
     // Wait for initial load to finish
     await waitFor(() => expect(screen.queryByText(/loading/i)).not.toBeInTheDocument())
     const callsBefore = eodSpy.mock.calls.length
@@ -79,7 +79,7 @@ describe('StockChart', () => {
   it('shows "no chart data" when data array is empty', async () => {
     vi.spyOn(api, 'getEODChart').mockResolvedValue({ symbol: 'AAPL', range: '1y', data: [] })
 
-    render(<StockChart symbol="AAPL" token="tok" />)
+    render(<StockChart symbol="AAPL" />)
 
     await waitFor(() => expect(screen.getByText(/no chart data/i)).toBeInTheDocument())
   })
@@ -87,7 +87,7 @@ describe('StockChart', () => {
   it('shows "updated" timestamp after successful load', async () => {
     vi.spyOn(api, 'getEODChart').mockResolvedValue(MOCK_EOD)
 
-    render(<StockChart symbol="AAPL" token="tok" />)
+    render(<StockChart symbol="AAPL" />)
 
     await waitFor(() => expect(screen.getByText(/updated/i)).toBeInTheDocument())
   })
@@ -95,13 +95,13 @@ describe('StockChart', () => {
   it('calls getEODChart with selected range when a range button is clicked', async () => {
     const eodSpy = vi.spyOn(api, 'getEODChart').mockResolvedValue(MOCK_EOD)
 
-    render(<StockChart symbol="AAPL" token="tok" />)
+    render(<StockChart symbol="AAPL" />)
     await waitFor(() => expect(screen.queryByText(/loading/i)).not.toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: '1w' }))
 
     await waitFor(() =>
-      expect(eodSpy).toHaveBeenCalledWith('AAPL', 'tok', '1w')
+      expect(eodSpy).toHaveBeenCalledWith('AAPL', '1w')
     )
   })
 
@@ -109,25 +109,25 @@ describe('StockChart', () => {
     vi.spyOn(api, 'getEODChart').mockResolvedValue(MOCK_EOD)
     const intradaySpy = vi.spyOn(api, 'getIntradayChart').mockResolvedValue(MOCK_INTRADAY)
 
-    render(<StockChart symbol="AAPL" token="tok" />)
+    render(<StockChart symbol="AAPL" />)
     await waitFor(() => expect(screen.queryByText(/loading/i)).not.toBeInTheDocument())
 
     // Switch to intraday first
     fireEvent.click(screen.getByRole('button', { name: /intraday/i }))
-    await waitFor(() => expect(intradaySpy).toHaveBeenCalledWith('AAPL', 'tok', 'minute'))
+    await waitFor(() => expect(intradaySpy).toHaveBeenCalledWith('AAPL', 'minute'))
 
     // Now select a different interval
     fireEvent.click(screen.getByRole('button', { name: /hour/i }))
 
     await waitFor(() =>
-      expect(intradaySpy).toHaveBeenCalledWith('AAPL', 'tok', 'hour')
+      expect(intradaySpy).toHaveBeenCalledWith('AAPL', 'hour')
     )
   })
 
   it('does not fetch when symbol is not provided', () => {
     const eodSpy = vi.spyOn(api, 'getEODChart').mockResolvedValue(MOCK_EOD)
 
-    render(<StockChart symbol="" token="tok" />)
+    render(<StockChart symbol="" />)
 
     expect(eodSpy).not.toHaveBeenCalled()
   })

@@ -1,33 +1,62 @@
 package middleware
 
 import (
+	"crypto/subtle"
+	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
 )
 
-const bearerPrefix = "Bearer "
+// The session contract the backend issues: the browser holds the token in
+// SessionCookie and echoes the token's csrf claim in CSRFHeader on writes. The
+// gateway forwards both.
+const (
+	SessionCookie = "__Host-ezychart_session"
+	CSRFHeader    = "X-CSRF-Token"     //nolint:gosec // G101: a header name, not a credential
+	tokenIssuer   = "ezychart-backend" //nolint:gosec // G101: a claim value, not a credential
+	tokenAudience = "ezychart"
+)
 
-// RequireJWT rejects requests without a valid, unexpired HS256 bearer token
-// signed with secret.
-func RequireJWT(secret []byte, next http.Handler) http.Handler {
+type sessionClaims struct {
+	CSRF string `json:"csrf"`
+	jwt.RegisteredClaims
+}
+
+// RequireSession rejects requests without a valid session cookie, and writes
+// whose CSRF header does not match the session. The gateway checks the same;
+// checking again here keeps the service safe if it is ever reached directly.
+func RequireSession(secret []byte, logger *slog.Logger, next http.Handler) http.Handler {
 	parser := jwt.NewParser(
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
 		jwt.WithExpirationRequired(),
+		jwt.WithIssuer(tokenIssuer),
+		jwt.WithAudience(tokenAudience),
+		jwt.WithIssuedAt(),
 	)
 	keyFunc := func(*jwt.Token) (any, error) { return secret, nil }
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tokenStr, found := strings.CutPrefix(r.Header.Get("Authorization"), bearerPrefix)
-		if !found {
+		cookie, err := r.Cookie(SessionCookie)
+		if err != nil {
 			WriteJSONError(w, "missing token", http.StatusUnauthorized)
 			return
 		}
-		if _, err := parser.Parse(tokenStr, keyFunc); err != nil {
+		var claims sessionClaims
+		if _, err := parser.ParseWithClaims(cookie.Value, &claims, keyFunc); err != nil || claims.CSRF == "" {
+			logger.WarnContext(r.Context(), "invalid session rejected", "path", r.URL.Path)
 			WriteJSONError(w, "invalid token", http.StatusUnauthorized)
+			return
+		}
+		if !isSafe(r.Method) && subtle.ConstantTimeCompare([]byte(r.Header.Get(CSRFHeader)), []byte(claims.CSRF)) != 1 {
+			logger.WarnContext(r.Context(), "csrf check failed", "path", r.URL.Path)
+			WriteJSONError(w, "csrf token missing or invalid", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isSafe(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 }

@@ -20,52 +20,71 @@ async function ensureOk(res) {
   throw error
 }
 
-export const authHeaders = (token) =>
-  token ? { Authorization: `Bearer ${token}` } : {}
+// The session itself is an httpOnly cookie the browser sends on its own. Writes
+// must also echo the session's CSRF token, which the server hands over on login
+// and on /auth/session. It is kept in memory only, never in storage.
+const CSRF_HEADER = 'X-CSRF-Token'
+let csrfToken = null
 
-const getJSON = (path, token) =>
-  fetch(`${API_BASE}${path}`, { headers: authHeaders(token) })
+const rememberSession = (session) => {
+  csrfToken = session.csrf_token
+  return session
+}
+
+export const hasSession = () => csrfToken !== null
+
+export const csrfHeaders = () => (csrfToken ? { [CSRF_HEADER]: csrfToken } : {})
+
+const getJSON = (path) =>
+  fetch(`${API_BASE}${path}`)
     .then(ensureOk)
     .then((res) => res.json())
 
-const post = (path, body, token) =>
+const post = (path, body) =>
   fetch(`${API_BASE}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+    headers: { 'Content-Type': 'application/json', ...csrfHeaders() },
     body: JSON.stringify(body),
   }).then(ensureOk)
 
-const postJSON = (path, body, token) => post(path, body, token).then((res) => res.json())
+const postJSON = (path, body) => post(path, body).then((res) => res.json())
 
-export const login = (password) => postJSON('/auth/login', { password })
+export const login = (password) => postJSON('/auth/login', { password }).then(rememberSession)
 
-export const fetchQuote = (symbol, token) => getJSON(`/quote/${symbol.toUpperCase()}`, token)
+export const getSession = () => getJSON('/auth/session').then(rememberSession)
 
-export const fetchFinancials = (symbol, token) =>
-  getJSON(`/financials/${symbol.toUpperCase()}`, token)
-
-export const fetchAll = (symbol, token) =>
-  Promise.all([fetchQuote(symbol, token), fetchFinancials(symbol, token)])
-
-export const getEODChart = (symbol, token, range = '1y') =>
-  getJSON(`/chart/eod/${symbol.toUpperCase()}?rng=${range}`, token)
-
-export const getCandlestickChart = (symbol, token, range = '1y') =>
-  getJSON(`/chart/eod-candle/${symbol.toUpperCase()}?rng=${range}`, token)
-
-export const getIntradayChart = (symbol, token, interval = 'minute') =>
-  getJSON(`/chart/intraday/${symbol.toUpperCase()}?interval=${interval}`, token)
-
-export const runBacktest = (prices, strategies, params, token) =>
-  postJSON('/backtest/run', { prices, strategies, params }, token)
-
-export const fetchOptionsChain = (symbol, token, strikePrice = null) => {
-  const query = strikePrice ? `?strike_price=${strikePrice}` : ''
-  return getJSON(`/options/${symbol.toUpperCase()}${query}`, token)
+// Forgets the session here even if the server cannot be told; the cookie then
+// simply expires.
+export async function logout() {
+  csrfToken = null
+  await fetch(`${API_BASE}/auth/logout`, { method: 'POST' }).catch(() => {})
 }
 
-export async function* streamChatMessage(message, history, token) {
-  const res = await post('/chat', { message, history }, token)
+export const fetchQuote = (symbol) => getJSON(`/quote/${symbol.toUpperCase()}`)
+
+export const fetchFinancials = (symbol) => getJSON(`/financials/${symbol.toUpperCase()}`)
+
+export const fetchAll = (symbol) => Promise.all([fetchQuote(symbol), fetchFinancials(symbol)])
+
+export const getEODChart = (symbol, range = '1y') =>
+  getJSON(`/chart/eod/${symbol.toUpperCase()}?rng=${range}`)
+
+export const getCandlestickChart = (symbol, range = '1y') =>
+  getJSON(`/chart/eod-candle/${symbol.toUpperCase()}?rng=${range}`)
+
+export const getIntradayChart = (symbol, interval = 'minute') =>
+  getJSON(`/chart/intraday/${symbol.toUpperCase()}?interval=${interval}`)
+
+export const runBacktest = (prices, strategies, params) =>
+  postJSON('/backtest/run', { prices, strategies, params })
+
+export const fetchOptionsChain = (symbol, strikePrice = null) => {
+  const query = strikePrice ? `?strike_price=${strikePrice}` : ''
+  return getJSON(`/options/${symbol.toUpperCase()}${query}`)
+}
+
+export async function* streamChatMessage(message, history) {
+  const res = await post('/chat', { message, history })
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''

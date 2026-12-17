@@ -31,7 +31,7 @@ func NewMux(d Deps) http.Handler {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.Handle("/api/backtest/run",
-		middleware.RateLimitByIP(d.Limiter, middleware.RequireJWT(d.JWTSecret, run)))
+		middleware.RateLimitByIP(d.Limiter, middleware.RequireSession(d.JWTSecret, d.Logger, run)))
 	return middleware.AccessLog(d.Logger, mux)
 }
 

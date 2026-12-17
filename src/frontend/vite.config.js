@@ -6,6 +6,9 @@ export default defineConfig({
   server: {
     host: true,
     port: 5173,
+    // Same origin as the app, as nginx gives it in Docker, so the session
+    // cookie and SameSite=Strict work in development without CORS.
+    proxy: { '/api': 'http://localhost:8080' },
   },
   test: {
     globals: true,

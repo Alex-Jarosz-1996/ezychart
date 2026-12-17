@@ -14,6 +14,9 @@ os.environ.setdefault("FMP_API_KEY", "test_fmp_key")
 os.environ.setdefault("STOCKDATA_API_KEY", "test_stockdata_key")
 os.environ.setdefault("MASSIVE_API_KEY", "test_massive_key")
 
+import secrets
+
+import fakeredis
 import httpx
 import jwt
 import pytest
@@ -23,6 +26,7 @@ from finnhub.exceptions import FinnhubAPIException
 
 from app.config import Settings, get_settings
 from app.main import create_app
+from app.middleware.rate_limit import limiter
 from app.services.ai import AiService
 from app.services.auth import AuthService
 from app.services.charts import ChartService
@@ -31,6 +35,39 @@ from app.services.finnhub import FinnhubService
 from app.services.options import OptionsService
 
 TEST_MODEL = "test/model"
+
+# The session contract every service shares. Written out rather than imported
+# so these tests pin it: the gateway and backtest service rely on the same names.
+SESSION_COOKIE = "__Host-ezychart_session"
+CSRF_HEADER = "X-CSRF-Token"
+TOKEN_ISSUER = "ezychart-backend"
+TOKEN_AUDIENCE = "ezychart"
+# Secure cookies are only stored and sent over https.
+BASE_URL = "https://testserver"
+
+
+def make_session_token(**overrides: Any) -> tuple[str, str]:
+    """A session token valid for an hour and its CSRF token; overrides replace
+    or, when None, remove a claim."""
+    csrf = secrets.token_urlsafe(32)
+    now = datetime.now(UTC)
+    claims: dict[str, Any] = {
+        "iss": TOKEN_ISSUER,
+        "aud": TOKEN_AUDIENCE,
+        "iat": now,
+        "exp": now + timedelta(hours=1),
+        "csrf": csrf,
+    }
+    claims.update(overrides)
+    claims = {k: v for k, v in claims.items() if v is not None}
+    return jwt.encode(claims, get_settings().jwt_secret, algorithm="HS256"), csrf
+
+
+def session_headers(token: str, csrf: str | None = None) -> dict[str, str]:
+    headers = {"Cookie": f"{SESSION_COOKIE}={token}"}
+    if csrf is not None:
+        headers[CSRF_HEADER] = csrf
+    return headers
 
 
 class FakeTools:
@@ -75,13 +112,28 @@ def fake_tools() -> FakeTools:
 
 
 @pytest.fixture
-def client(finnhub_client, massive_client, fake_tools) -> Iterator[TestClient]:
+def redis_server() -> fakeredis.FakeServer:
+    return fakeredis.FakeServer()
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limits() -> None:
+    # The limiter's in-memory counters are process-wide; without this, logins
+    # in one test count against the next.
+    limiter.reset()
+
+
+@pytest.fixture
+def client(
+    finnhub_client, massive_client, fake_tools, redis_server
+) -> Iterator[TestClient]:
     @asynccontextmanager
     async def services(settings: Settings) -> AsyncIterator[Services]:
+        redis = fakeredis.FakeAsyncRedis(server=redis_server, decode_responses=True)
         with httpx.Client() as chart_http:
             async with httpx.AsyncClient() as openrouter_http:
                 yield Services(
-                    auth=AuthService(settings.app_password, settings.jwt_secret),
+                    auth=AuthService(settings.app_password, settings.jwt_secret, redis),
                     finnhub=FinnhubService(finnhub_client),
                     charts=ChartService(
                         chart_http, settings.fmp_api_key, settings.stockdata_api_key
@@ -90,15 +142,14 @@ def client(finnhub_client, massive_client, fake_tools) -> Iterator[TestClient]:
                     ai=AiService(openrouter_http, TEST_MODEL, fake_tools),
                 )
 
-    with TestClient(create_app(services)) as test_client:
+    with TestClient(create_app(services), base_url=BASE_URL) as test_client:
         yield test_client
 
 
 @pytest.fixture
-def auth_headers():
-    payload = {"exp": datetime.now(UTC) + timedelta(hours=1)}
-    token = jwt.encode(payload, get_settings().jwt_secret, algorithm="HS256")
-    return {"Authorization": f"Bearer {token}"}
+def auth_headers() -> dict[str, str]:
+    """A valid session cookie and its CSRF header, for any method."""
+    return session_headers(*make_session_token())
 
 
 # --- Shared mock payloads ---

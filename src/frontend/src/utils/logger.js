@@ -1,14 +1,12 @@
-import { API_BASE, TOKEN_KEY } from '../constants.js'
-import { authHeaders } from '../api.js'
+import { API_BASE } from '../constants.js'
+import { csrfHeaders, hasSession } from '../api.js'
 
 function ship(level, message, context) {
-  let token = null
-  try { token = localStorage.getItem(TOKEN_KEY) } catch { /* storage unavailable */ }
-  if (!token) return // /api/log requires auth; drop pre-login logs silently
+  if (!hasSession()) return // /api/log requires a session; drop pre-login logs silently
 
   fetch(`${API_BASE}/log`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+    headers: { 'Content-Type': 'application/json', ...csrfHeaders() },
     body: JSON.stringify({ level, message, context }),
     keepalive: true,
   }).catch(() => {}) // never surface logging errors to the caller

@@ -18,7 +18,7 @@ beforeEach(() => {
 test('shows loading while fetching', () => {
   vi.spyOn(api, 'fetchOptionsChain').mockReturnValue(new Promise(() => {}))
 
-  render(<OptionsChain symbol="AAPL" token="tok" onUnauthorized={vi.fn()} />)
+  render(<OptionsChain symbol="AAPL" onUnauthorized={vi.fn()} />)
 
   expect(screen.getByText(/loading/i)).toBeInTheDocument()
 })
@@ -26,7 +26,7 @@ test('shows loading while fetching', () => {
 test('renders calls and puts tables after load', async () => {
   vi.spyOn(api, 'fetchOptionsChain').mockResolvedValue(MOCK_DATA)
 
-  render(<OptionsChain symbol="AAPL" token="tok" onUnauthorized={vi.fn()} />)
+  render(<OptionsChain symbol="AAPL" onUnauthorized={vi.fn()} />)
 
   await waitFor(() => expect(screen.queryByText(/loading/i)).not.toBeInTheDocument())
 
@@ -40,7 +40,7 @@ test('renders calls and puts tables after load', async () => {
 test('shows error message on API failure', async () => {
   vi.spyOn(api, 'fetchOptionsChain').mockRejectedValue(new Error('Polygon error'))
 
-  render(<OptionsChain symbol="AAPL" token="tok" onUnauthorized={vi.fn()} />)
+  render(<OptionsChain symbol="AAPL" onUnauthorized={vi.fn()} />)
 
   await waitFor(() => expect(screen.getByText('Polygon error')).toBeInTheDocument())
 })
@@ -50,7 +50,7 @@ test('calls onUnauthorized on 401 error', async () => {
   const unauth = Object.assign(new Error('Invalid token'), { status: 401 })
   vi.spyOn(api, 'fetchOptionsChain').mockRejectedValue(unauth)
 
-  render(<OptionsChain symbol="AAPL" token="tok" onUnauthorized={onUnauthorized} />)
+  render(<OptionsChain symbol="AAPL" onUnauthorized={onUnauthorized} />)
 
   await waitFor(() => expect(onUnauthorized).toHaveBeenCalledOnce())
 })
@@ -58,7 +58,7 @@ test('calls onUnauthorized on 401 error', async () => {
 test('shows empty state when no contracts returned', async () => {
   vi.spyOn(api, 'fetchOptionsChain').mockResolvedValue(MOCK_EMPTY)
 
-  render(<OptionsChain symbol="ZZZZZ" token="tok" onUnauthorized={vi.fn()} />)
+  render(<OptionsChain symbol="ZZZZZ" onUnauthorized={vi.fn()} />)
 
   await waitFor(() => expect(screen.queryByText(/loading/i)).not.toBeInTheDocument())
 
@@ -69,7 +69,7 @@ test('shows empty state when no contracts returned', async () => {
 test('does not fetch when symbol is null', () => {
   const spy = vi.spyOn(api, 'fetchOptionsChain')
 
-  render(<OptionsChain symbol={null} token="tok" onUnauthorized={vi.fn()} />)
+  render(<OptionsChain symbol={null} onUnauthorized={vi.fn()} />)
 
   expect(spy).not.toHaveBeenCalled()
 })
@@ -77,9 +77,9 @@ test('does not fetch when symbol is null', () => {
 test('passes strike price to API when filter is applied', async () => {
   const spy = vi.spyOn(api, 'fetchOptionsChain').mockResolvedValue(MOCK_DATA)
 
-  render(<OptionsChain symbol="AAPL" token="tok" onUnauthorized={vi.fn()} />)
+  render(<OptionsChain symbol="AAPL" onUnauthorized={vi.fn()} />)
 
-  await waitFor(() => expect(spy).toHaveBeenCalledWith('AAPL', 'tok', null))
+  await waitFor(() => expect(spy).toHaveBeenCalledWith('AAPL', null))
 
   // Wait for the input itself, not just the request: it only renders once the
   // response has resolved and been committed, which can land a tick after the
@@ -88,5 +88,5 @@ test('passes strike price to API when filter is applied', async () => {
   fireEvent.change(strikeInput, { target: { value: '270' } })
   fireEvent.submit(strikeInput.closest('form'))
 
-  await waitFor(() => expect(spy).toHaveBeenCalledWith('AAPL', 'tok', 270))
+  await waitFor(() => expect(spy).toHaveBeenCalledWith('AAPL', 270))
 })

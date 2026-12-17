@@ -1,5 +1,5 @@
 import { test as setup, expect } from '@playwright/test'
-import { PASSWORD, AUTH_STATE, TOKEN_KEY } from './helpers.js'
+import { PASSWORD, AUTH_STATE, sessionCookie } from './helpers.js'
 
 /**
  * Logs in once and saves the session for every other test to reuse.
@@ -21,9 +21,8 @@ setup('authenticate', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
   await expect(page.getByPlaceholder('Password')).toBeHidden()
 
-  // A token the app will actually send on subsequent requests.
-  const token = await page.evaluate((key) => localStorage.getItem(key), TOKEN_KEY)
-  expect(token).toBeTruthy()
+  // The session the browser will send on subsequent requests.
+  expect(await sessionCookie(page.context())).toBeTruthy()
 
   await page.context().storageState({ path: AUTH_STATE })
 })

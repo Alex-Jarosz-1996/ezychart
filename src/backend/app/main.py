@@ -63,7 +63,7 @@ async def build_services(settings: Settings) -> AsyncIterator[Services]:
         )
 
         yield Services(
-            auth=AuthService(settings.app_password, settings.jwt_secret),
+            auth=AuthService(settings.app_password, settings.jwt_secret, cache),
             finnhub=FinnhubService(finnhub_client),
             charts=ChartService(
                 chart_http, settings.fmp_api_key, settings.stockdata_api_key

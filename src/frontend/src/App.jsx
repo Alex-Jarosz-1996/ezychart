@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { fetchAll } from './api.js'
+import { fetchAll, getSession, logout } from './api.js'
 import styles from './App.module.css'
-import { TOKEN_KEY, STORAGE_KEY, THEME_KEY } from './constants.js'
+import { STORAGE_KEY, THEME_KEY } from './constants.js'
 import SearchBar from './components/SearchBar.jsx'
 import QuoteCard from './components/SingleView/QuoteCard.jsx'
 import MetricsGroup from './components/SingleView/MetricsGroup.jsx'
@@ -17,6 +17,10 @@ import { SkeletonQuoteCard, SkeletonMetricsGroup } from './components/Skeleton.j
 import { usePersistedState } from './hooks/usePersistedState.js'
 
 const MAX_COMPARE = 10
+
+// The session cookie is httpOnly, so the app learns whether it is logged in by
+// asking the server once on load.
+const SESSION = { checking: 'checking', active: 'active', none: 'none' }
 
 const TABS = [
   { key: 'single', label: 'Ticker' },
@@ -53,17 +57,23 @@ export default function App() {
     localStorage.setItem(THEME_KEY, next ? 'dark' : 'light')
   }
 
-  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY))
+  const [session, setSession] = useState(SESSION.checking)
   const [sessionExpired, setSessionExpired] = useState(false)
 
-  const handleLogin = (t) => {
+  useEffect(() => {
+    getSession()
+      .then(() => setSession(SESSION.active))
+      .catch(() => setSession(SESSION.none))
+  }, [])
+
+  const handleLogin = () => {
     setSessionExpired(false)
-    setToken(t)
+    setSession(SESSION.active)
   }
 
   const handleLogout = () => {
-    localStorage.removeItem(TOKEN_KEY)
-    setToken(null)
+    logout()
+    setSession(SESSION.none)
   }
 
   const handle401 = () => {
@@ -91,12 +101,11 @@ export default function App() {
   const [compareData, setCompareData] = useState({})
 
   useEffect(() => {
-    if (token) {
-      compareTickers.forEach((sym) => {
-        if (!compareData[sym]) loadCompareTicker(sym)
-      })
-    }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    if (session !== SESSION.active) return
+    compareTickers.forEach((sym) => {
+      if (!compareData[sym]) loadCompareTicker(sym)
+    })
+  }, [session]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSingleSearch = async (symbol) => {
     setSingleLoading(true)
@@ -104,7 +113,7 @@ export default function App() {
     setQuote(null)
     setFinancials(null)
     try {
-      const [q, f] = await fetchAll(symbol, token)
+      const [q, f] = await fetchAll(symbol)
       setQuote(q)
       setFinancials(f)
     } catch (e) {
@@ -118,7 +127,7 @@ export default function App() {
   const loadCompareTicker = async (symbol) => {
     setCompareData((prev) => ({ ...prev, [symbol]: null }))
     try {
-      const [q, f] = await fetchAll(symbol, token)
+      const [q, f] = await fetchAll(symbol)
       setCompareData((prev) => ({ ...prev, [symbol]: { quote: q, financials: f } }))
     } catch (e) {
       if (e.status === 401) { handle401(); return }
@@ -137,7 +146,8 @@ export default function App() {
     setCompareData((prev) => { const next = { ...prev }; delete next[symbol]; return next })
   }
 
-  if (!token) return <LoginPage onLogin={handleLogin} sessionExpired={sessionExpired} />
+  if (session === SESSION.checking) return null
+  if (session === SESSION.none) return <LoginPage onLogin={handleLogin} sessionExpired={sessionExpired} />
 
   return (
     <>
@@ -202,7 +212,7 @@ export default function App() {
         <div key="chart" className={styles.tabContent}>
           <SearchBar onSearch={setChartSymbol} />
           {chartSymbol
-            ? <StockChart symbol={chartSymbol} token={token} />
+            ? <StockChart symbol={chartSymbol} />
             : <div className={styles.empty}>Search for a ticker to view its chart.</div>
           }
         </div>
@@ -212,7 +222,7 @@ export default function App() {
         <div key="options" className={styles.tabContent}>
           <SearchBar onSearch={setOptionsSymbol} />
           {optionsSymbol
-            ? <OptionsChain symbol={optionsSymbol} token={token} onUnauthorized={handle401} />
+            ? <OptionsChain symbol={optionsSymbol} onUnauthorized={handle401} />
             : <div className={styles.empty}>Search for a ticker to view its options chain.</div>
           }
         </div>
@@ -230,11 +240,11 @@ export default function App() {
       )}
       {tab === 'backtest' && (
         <div key="backtest" className={styles.tabContent}>
-          <BacktestPanel token={token} />
+          <BacktestPanel />
         </div>
       )}
     </div>
-    <ResearchPanel token={token} />
+    <ResearchPanel />
     </>
   )
 }

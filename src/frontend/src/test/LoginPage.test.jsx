@@ -26,8 +26,8 @@ test('shows error message on wrong password', async () => {
   })
 })
 
-test('calls onLogin with token on correct password', async () => {
-  vi.spyOn(api, 'login').mockResolvedValue({ access_token: 'test-token', token_type: 'bearer' })
+test('calls onLogin on correct password', async () => {
+  vi.spyOn(api, 'login').mockResolvedValue({ csrf_token: 'c1' })
   const onLogin = vi.fn()
 
   render(<LoginPage onLogin={onLogin} />)
@@ -35,18 +35,20 @@ test('calls onLogin with token on correct password', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
 
   await waitFor(() => {
-    expect(onLogin).toHaveBeenCalledWith('test-token')
+    expect(onLogin).toHaveBeenCalled()
   })
 })
 
-test('saves token to localStorage on success', async () => {
-  vi.spyOn(api, 'login').mockResolvedValue({ access_token: 'saved-token', token_type: 'bearer' })
+// The session lives in an httpOnly cookie the server sets; anything kept in
+// localStorage is readable by any script on the page.
+test('keeps nothing in localStorage on success', async () => {
+  vi.spyOn(api, 'login').mockResolvedValue({ csrf_token: 'c1' })
+  const onLogin = vi.fn()
 
-  render(<LoginPage onLogin={() => {}} />)
+  render(<LoginPage onLogin={onLogin} />)
   fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'correct' } })
   fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
 
-  await waitFor(() => {
-    expect(localStorage.getItem('finnhub_token')).toBe('saved-token')
-  })
+  await waitFor(() => expect(onLogin).toHaveBeenCalled())
+  expect(localStorage.length).toBe(0)
 })

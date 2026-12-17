@@ -1,8 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-/** localStorage key the app stores its JWT under (see src/constants.js). */
-export const TOKEN_KEY = 'finnhub_token'
+/** The httpOnly cookie the backend sets on login (see app/routes/dependencies.py). */
+export const SESSION_COOKIE = '__Host-ezychart_session'
+
+/** The session cookie in a browser context, or undefined. */
+export async function sessionCookie(context) {
+  return (await context.cookies()).find((c) => c.name === SESSION_COOKIE)
+}
 
 /** Where the shared, already-authenticated session is stored. */
 export const AUTH_STATE = path.resolve(import.meta.dirname, '.auth/user.json')

@@ -15,7 +15,7 @@ const STARTERS = [
   "What's the current price of NVDA?",
 ]
 
-export default function ResearchPanel({ token }) {
+export default function ResearchPanel() {
   const [open, setOpen] = useState(false)
   const [history, setHistory] = useState([])
   const [input, setInput] = useState('')
@@ -43,7 +43,7 @@ export default function ResearchPanel({ token }) {
     setLoading(true)
 
     try {
-      for await (const chunk of streamChatMessage(msg, apiHistory, token)) {
+      for await (const chunk of streamChatMessage(msg, apiHistory)) {
         setHistory(h => replaceLast(h, last => ({ ...last, content: last.content + chunk })))
       }
     } catch (e) {

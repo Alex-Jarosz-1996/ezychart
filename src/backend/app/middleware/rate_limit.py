@@ -9,14 +9,15 @@ from app.config import get_settings
 _RETRY_AFTER_SECONDS = "60"
 
 
-def _real_ip(request: Request) -> str:
+def client_ip(request: Request) -> str:
+    """The caller's address. nginx sets X-Real-IP from the connection."""
     return request.headers.get("X-Real-IP") or get_remote_address(request)
 
 
 # Routes decorate themselves with this at import, so it must exist before the
 # app does. Redis shares counters across workers and restarts; an unset
 # REDIS_URL (local dev, tests) means in-memory storage.
-limiter = Limiter(key_func=_real_ip, storage_uri=get_settings().redis_url)
+limiter = Limiter(key_func=client_ip, storage_uri=get_settings().redis_url)
 
 
 async def _rate_limit_handler(_: Request, exc: Exception) -> JSONResponse:

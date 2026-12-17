@@ -48,21 +48,21 @@ beforeEach(() => {
 
 describe('BacktestPanel', () => {
   it('shows only the search field before a symbol is loaded', () => {
-    render(<BacktestPanel token="tok" />)
+    render(<BacktestPanel />)
 
     expect(screen.getByPlaceholderText(/ticker symbol/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /run backtest/i })).not.toBeInTheDocument()
   })
 
   it('reveals the controls once a symbol is loaded', () => {
-    render(<BacktestPanel token="tok" />)
+    render(<BacktestPanel />)
     loadSymbol()
 
     expect(screen.getByRole('button', { name: /run backtest/i })).toBeInTheDocument()
   })
 
   it('ignores an empty symbol', () => {
-    render(<BacktestPanel token="tok" />)
+    render(<BacktestPanel />)
     fireEvent.change(screen.getByPlaceholderText(/ticker symbol/i), {
       target: { value: '   ' },
     })
@@ -75,18 +75,17 @@ describe('BacktestPanel', () => {
     const chartSpy = vi.spyOn(api, 'getCandlestickChart').mockResolvedValue(MOCK_CANDLES)
     const runSpy = vi.spyOn(api, 'runBacktest').mockResolvedValue(MOCK_RESULTS)
 
-    render(<BacktestPanel token="tok" />)
+    render(<BacktestPanel />)
     loadSymbol()
     fireEvent.click(screen.getByRole('button', { name: /run backtest/i }))
 
     await waitFor(() => expect(runSpy).toHaveBeenCalled())
 
-    expect(chartSpy).toHaveBeenCalledWith('AAPL', 'tok', '2y')
+    expect(chartSpy).toHaveBeenCalledWith('AAPL', '2y')
 
-    const [prices, strategies, params, token] = runSpy.mock.calls[0]
+    const [prices, strategies, params] = runSpy.mock.calls[0]
     expect(strategies).toEqual(['sma'])
     expect(params).toHaveProperty('sma')
-    expect(token).toBe('tok')
     // Candles arrive newest-first from the API and must be sorted ascending
     // before the strategies see them.
     expect(prices.map((p) => p.date)).toEqual(['2024-01-01', '2024-01-02', '2024-01-03'])
@@ -98,7 +97,7 @@ describe('BacktestPanel', () => {
     })
     const runSpy = vi.spyOn(api, 'runBacktest').mockResolvedValue(MOCK_RESULTS)
 
-    render(<BacktestPanel token="tok" />)
+    render(<BacktestPanel />)
     loadSymbol()
     fireEvent.click(screen.getByRole('button', { name: /run backtest/i }))
 
@@ -110,7 +109,7 @@ describe('BacktestPanel', () => {
     vi.spyOn(api, 'getCandlestickChart').mockResolvedValue(MOCK_CANDLES)
     vi.spyOn(api, 'runBacktest').mockResolvedValue(MOCK_RESULTS)
 
-    render(<BacktestPanel token="tok" />)
+    render(<BacktestPanel />)
     loadSymbol()
     fireEvent.click(screen.getByRole('button', { name: /run backtest/i }))
 
@@ -122,7 +121,7 @@ describe('BacktestPanel', () => {
   it('shows a busy label while the run is in flight', async () => {
     vi.spyOn(api, 'getCandlestickChart').mockReturnValue(new Promise(() => {}))
 
-    render(<BacktestPanel token="tok" />)
+    render(<BacktestPanel />)
     loadSymbol()
     fireEvent.click(screen.getByRole('button', { name: /run backtest/i }))
 
@@ -133,7 +132,7 @@ describe('BacktestPanel', () => {
   it('surfaces a failed run as an error message', async () => {
     vi.spyOn(api, 'getCandlestickChart').mockRejectedValue(new Error('FMP unreachable'))
 
-    render(<BacktestPanel token="tok" />)
+    render(<BacktestPanel />)
     loadSymbol()
     fireEvent.click(screen.getByRole('button', { name: /run backtest/i }))
 
@@ -143,7 +142,7 @@ describe('BacktestPanel', () => {
   it('recovers the button state after a failure', async () => {
     vi.spyOn(api, 'getCandlestickChart').mockRejectedValue(new Error('boom'))
 
-    render(<BacktestPanel token="tok" />)
+    render(<BacktestPanel />)
     loadSymbol()
     fireEvent.click(screen.getByRole('button', { name: /run backtest/i }))
 
@@ -156,7 +155,7 @@ describe('BacktestPanel', () => {
       vi.spyOn(api, 'getCandlestickChart').mockResolvedValue(MOCK_CANDLES)
       const runSpy = vi.spyOn(api, 'runBacktest').mockResolvedValue(MOCK_RESULTS)
 
-      render(<BacktestPanel token="tok" />)
+      render(<BacktestPanel />)
       loadSymbol()
       fireEvent.click(screen.getByRole('checkbox', { name: /rsi/i }))
       fireEvent.click(screen.getByRole('button', { name: /run backtest/i }))
@@ -169,7 +168,7 @@ describe('BacktestPanel', () => {
     })
 
     it('refuses to deselect the last remaining strategy', () => {
-      render(<BacktestPanel token="tok" />)
+      render(<BacktestPanel />)
       loadSymbol()
 
       const sma = screen.getByRole('checkbox', { name: /sma/i })
@@ -186,7 +185,7 @@ describe('BacktestPanel', () => {
       vi.spyOn(api, 'getCandlestickChart').mockResolvedValue(MOCK_CANDLES)
       const runSpy = vi.spyOn(api, 'runBacktest').mockResolvedValue(MOCK_RESULTS)
 
-      render(<BacktestPanel token="tok" />)
+      render(<BacktestPanel />)
       loadSymbol()
       fireEvent.change(screen.getByLabelText(/short/i), { target: { value: '5' } })
       fireEvent.change(screen.getByLabelText(/long/i), { target: { value: '30' } })
@@ -200,7 +199,7 @@ describe('BacktestPanel', () => {
       vi.spyOn(api, 'getCandlestickChart').mockResolvedValue(MOCK_CANDLES)
       const runSpy = vi.spyOn(api, 'runBacktest').mockResolvedValue(MOCK_RESULTS)
 
-      render(<BacktestPanel token="tok" />)
+      render(<BacktestPanel />)
       loadSymbol()
       fireEvent.click(screen.getByRole('checkbox', { name: /rsi/i }))
       fireEvent.change(screen.getByLabelText(/period/i), { target: { value: '7' } })
@@ -214,7 +213,7 @@ describe('BacktestPanel', () => {
       vi.spyOn(api, 'getCandlestickChart').mockResolvedValue(MOCK_CANDLES)
       const runSpy = vi.spyOn(api, 'runBacktest').mockResolvedValue(MOCK_RESULTS)
 
-      render(<BacktestPanel token="tok" />)
+      render(<BacktestPanel />)
       loadSymbol()
       fireEvent.click(screen.getByRole('button', { name: /run backtest/i }))
 
@@ -227,7 +226,7 @@ describe('BacktestPanel', () => {
       vi.spyOn(api, 'getCandlestickChart').mockResolvedValue(MOCK_CANDLES)
       vi.spyOn(api, 'runBacktest').mockResolvedValue(MOCK_RESULTS)
 
-      render(<BacktestPanel token="tok" />)
+      render(<BacktestPanel />)
       loadSymbol()
       fireEvent.change(screen.getByLabelText(/amount/i), { target: { value: '1000' } })
       fireEvent.click(screen.getByRole('button', { name: /run backtest/i }))

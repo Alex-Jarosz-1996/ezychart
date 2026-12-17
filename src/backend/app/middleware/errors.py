@@ -6,9 +6,12 @@ from fastapi.responses import JSONResponse
 
 from app.services.errors import (
     InvalidCredentialsError,
+    InvalidSessionError,
+    LoginLockedError,
     NotFoundError,
     RateLimitedError,
     ServiceError,
+    SessionExpiredError,
     UpstreamError,
     UpstreamUnavailableError,
 )
@@ -17,6 +20,9 @@ logger = logging.getLogger(__name__)
 
 _STATUS_CODES: dict[type[ServiceError], int] = {
     InvalidCredentialsError: status.HTTP_401_UNAUTHORIZED,
+    InvalidSessionError: status.HTTP_401_UNAUTHORIZED,
+    SessionExpiredError: status.HTTP_401_UNAUTHORIZED,
+    LoginLockedError: status.HTTP_429_TOO_MANY_REQUESTS,
     NotFoundError: status.HTTP_404_NOT_FOUND,
     RateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
     UpstreamError: status.HTTP_502_BAD_GATEWAY,
@@ -36,7 +42,9 @@ async def _service_error_handler(request: Request, exc: Exception) -> JSONRespon
             error.message,
             exc_info=error,
         )
-    return JSONResponse({"detail": error.message}, status_code=status_code)
+    return JSONResponse(
+        {"detail": error.message}, status_code=status_code, headers=error.headers
+    )
 
 
 def register_error_handlers(app: FastAPI) -> None:

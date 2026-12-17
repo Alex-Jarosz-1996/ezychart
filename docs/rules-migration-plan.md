@@ -4,7 +4,7 @@ Applies `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md` (backend, frontend, go,
 react, testing, security) to EzyChart, **including the "new project" migrations**, without
 changing what the app does for its user.
 
-Status: Phases 0–3 done on branch `rules-migration`. Next: Phase 4 (cookie auth).
+Status: Phases 0–4 done on branch `rules-migration`. Next: Phase 5 (TypeScript + React 19).
 
 ## Decisions (agreed 2026-12-17)
 
@@ -238,10 +238,49 @@ Found, not changed (pre-existing):
 - Logout clears the session.
 - Playwright `auth.spec.js` covers login, logout and session expiry.
 
+**Done:**
+- Backend: login sets the cookie and returns only `{csrf_token}`; `GET /api/auth/session`
+  and `POST /api/auth/logout` added. Tokens carry `iss`, `aud`, `iat`, `exp` and `csrf`, and
+  all five are required. Bearer headers are no longer accepted anywhere.
+- Gateway and backtest: `RequireSession` replaces `RequireJWT`, with the same checks as the
+  backend. A write without a matching CSRF header is refused at the gateway, before any
+  upstream call or quota reservation.
+- Frontend: Vite proxies `/api` in development, so every environment is same-origin and
+  `VITE_API_URL` is gone. The token lives in no storage; `api.js` holds only the CSRF token,
+  in memory, recovered from `/auth/session` on load. Components no longer take a `token`
+  prop. Logout calls the server.
+- Tests, written first and seen failing: backend 110 → 144, frontend 154 → 162 (the README
+  said 141; its table had left out `api.test.js`), gateway 51 → 53, backtest 68 → 69, e2e
+  18 → 23. Mutation checks: each claim check, the algorithm pin and the CSRF check were
+  removed one at a time in both Go services, and every removal failed a test. Of 11 such
+  mutations to the backend's auth, the first pass missed one (failing open when Redis
+  errors); the fail-closed test now covers the wrong password too and catches it.
+- Checks: ruff, `mypy --strict`, ESLint, golangci-lint and govulncheck clean; `-race`
+  everywhere; full Playwright run green, and the auth groups 5× repeated. Live through
+  nginx with the real `.env`: login 200 with the cookie; reads with the cookie 200; no
+  cookie or a bearer header 401; writes without CSRF 403 (backtest, log, chat); logout 204
+  and the session 401 after it; one failed login puts a counter in Redis with a 15-minute
+  TTL, and a success deletes it.
+
+**Deviations:**
+- CSRF is not a double-submit cookie. The token is a claim in the signed session, and the
+  header must match it. That needs no script-readable cookie and cannot be planted by a
+  sibling subdomain; the frontend gets the token from the login and session responses.
+- The lockout counts every attempt before the password is checked, atomically (`INCR` and
+  `EXPIRE NX` in one transaction), so parallel guesses cannot slip past the limit. It
+  fails closed: with Redis down, login answers 503 rather than allowing unlimited guesses.
+  The existing slowapi limit of 5 per minute stays as well.
+- Lockout is per IP: there is a single shared password, so there is no account to lock.
+
+**Found, not changed:**
+- Secure cookies need HTTPS or `localhost`. Dev over a LAN IP on plain HTTP cannot log in;
+  production is HTTPS.
+- The login-failure log line has the request id but not the client IP.
+
 ### Phase 5: TypeScript + React 19
 - Strict TypeScript with no `any`; `.jsx`/`.js` → `.tsx`/`.ts`.
 - React 18 → 19 with the React Compiler; remove manual `useMemo`/`useCallback`.
-- **Check:** `tsc --noEmit`, lint, all 154 tests, build.
+- **Check:** `tsc --noEmit`, lint, all 162 tests, build.
 
 ### Phase 6: Frontend architecture
 - Organise by feature: `features/{quote,compare,chart,options,backtest,research,auth}`, plus `pages/`, `api/`, `components/`, `hooks/`, `utils/` and `constants/`.

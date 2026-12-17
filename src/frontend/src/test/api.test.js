@@ -2,12 +2,16 @@ import { vi } from 'vitest'
 import {
   fetchOptionsChain,
   fetchQuote,
+  getSession,
+  hasSession,
   login,
+  logout,
   runBacktest,
   streamChatMessage,
 } from '../api.js'
 
-const BASE = 'http://localhost:8000/api'
+const BASE = '/api'
+const CSRF_HEADER = 'X-CSRF-Token'
 
 function jsonResponse(body, status = 200) {
   return { ok: status < 400, status, json: () => Promise.resolve(body) }
@@ -41,25 +45,27 @@ async function collect(stream) {
 
 let fetchMock
 
-beforeEach(() => {
-  fetchMock = vi.fn()
+beforeEach(async () => {
+  fetchMock = vi.fn().mockResolvedValue(jsonResponse(null, 204))
   vi.stubGlobal('fetch', fetchMock)
+  await logout() // each test starts without a session
+  fetchMock.mockClear()
 })
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('JSON requests', () => {
-  it('sends the bearer token and returns the parsed body', async () => {
+  it('reads with the session cookie alone: no Authorization header', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ symbol: 'AAPL' }))
 
-    await expect(fetchQuote('aapl', 'tok')).resolves.toEqual({ symbol: 'AAPL' })
-    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/quote/AAPL`, {
-      headers: { Authorization: 'Bearer tok' },
-    })
+    await expect(fetchQuote('aapl')).resolves.toEqual({ symbol: 'AAPL' })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe(`${BASE}/quote/AAPL`)
+    expect(init?.headers?.Authorization).toBeUndefined()
   })
 
-  it('posts the login password as JSON without an Authorization header', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ access_token: 't' }))
+  it('posts the login password as JSON, with no CSRF header before a session exists', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ csrf_token: 'c1' }))
 
     await login('secret')
 
@@ -70,25 +76,79 @@ describe('JSON requests', () => {
     expect(JSON.parse(init.body)).toEqual({ password: 'secret' })
   })
 
-  it('posts backtest inputs with the token', async () => {
+  it('posts backtest inputs with the CSRF token from login', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ csrf_token: 'c1' }))
+    await login('secret')
     fetchMock.mockResolvedValue(jsonResponse({ results: {} }))
 
-    await runBacktest([{ close: 1 }], ['sma'], { sma: {} }, 'tok')
+    await runBacktest([{ close: 1 }], ['sma'], { sma: {} })
 
-    const [url, init] = fetchMock.mock.calls[0]
+    const [url, init] = fetchMock.mock.calls[1]
     expect(url).toBe(`${BASE}/backtest/run`)
-    expect(init.headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer tok' })
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json', [CSRF_HEADER]: 'c1' })
     expect(JSON.parse(init.body)).toEqual({ prices: [{ close: 1 }], strategies: ['sma'], params: { sma: {} } })
   })
 
   it('adds the strike price to the options query only when given', async () => {
     fetchMock.mockResolvedValue(jsonResponse({}))
 
-    await fetchOptionsChain('aapl', 'tok', 150)
-    await fetchOptionsChain('aapl', 'tok')
+    await fetchOptionsChain('aapl', 150)
+    await fetchOptionsChain('aapl')
 
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/options/AAPL?strike_price=150`)
     expect(fetchMock.mock.calls[1][0]).toBe(`${BASE}/options/AAPL`)
+  })
+})
+
+describe('session', () => {
+  it('starts without one', () => {
+    expect(hasSession()).toBe(false)
+  })
+
+  it('recovers the CSRF token from /auth/session after a reload', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ csrf_token: 'c2' }))
+    await getSession()
+    fetchMock.mockResolvedValue(jsonResponse({ results: {} }))
+
+    await runBacktest([], ['sma'], {})
+
+    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/auth/session`)
+    expect(hasSession()).toBe(true)
+    expect(fetchMock.mock.calls[1][1].headers[CSRF_HEADER]).toBe('c2')
+  })
+
+  it('rejects with the status when there is no session', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: 'Not authenticated' }, 401))
+
+    const error = await getSession().catch((e) => e)
+
+    expect(error.status).toBe(401)
+    expect(hasSession()).toBe(false)
+  })
+
+  it('logout tells the server to clear the cookie and forgets the CSRF token', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ csrf_token: 'c1' }))
+    await login('secret')
+    fetchMock.mockClear()
+
+    await logout()
+    fetchMock.mockResolvedValue(jsonResponse({ results: {} }))
+    await runBacktest([], ['sma'], {})
+
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe(`${BASE}/auth/logout`)
+    expect(init.method).toBe('POST')
+    expect(hasSession()).toBe(false)
+    expect(fetchMock.mock.calls[1][1].headers[CSRF_HEADER]).toBeUndefined()
+  })
+
+  it('logout still forgets the session when the server cannot be reached', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ csrf_token: 'c1' }))
+    await login('secret')
+    fetchMock.mockRejectedValue(new TypeError('network down'))
+
+    await expect(logout()).resolves.toBeUndefined()
+    expect(hasSession()).toBe(false)
   })
 })
 
@@ -102,7 +162,7 @@ describe('error responses', () => {
   ])('reports %s', async (_, response, status, message) => {
     fetchMock.mockResolvedValue(response)
 
-    const error = await fetchQuote('aapl', 'tok').catch((e) => e)
+    const error = await fetchQuote('aapl').catch((e) => e)
 
     expect(error.message).toBe(message)
     expect(error.status).toBe(status)
@@ -118,33 +178,36 @@ describe('streamChatMessage', () => {
       'data: [DONE]\n\ndata: {"token":"after done"}\n\n',
     ]))
 
-    await expect(collect(streamChatMessage('hi', [], 'tok'))).resolves.toEqual(['Hello', ' world'])
+    await expect(collect(streamChatMessage('hi', []))).resolves.toEqual(['Hello', ' world'])
   })
 
   it('throws the error sent mid-stream', async () => {
     fetchMock.mockResolvedValue(streamResponse(['data: {"error":"AI service error"}\n\n']))
 
-    await expect(collect(streamChatMessage('hi', [], 'tok'))).rejects.toThrow('AI service error')
+    await expect(collect(streamChatMessage('hi', []))).rejects.toThrow('AI service error')
   })
 
   it('throws with the status when the request is rejected', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ detail: 'Rate limit exceeded' }, 429))
 
-    const error = await collect(streamChatMessage('hi', [], 'tok')).catch((e) => e)
+    const error = await collect(streamChatMessage('hi', [])).catch((e) => e)
 
     expect(error.message).toBe('Rate limit exceeded')
     expect(error.status).toBe(429)
   })
 
-  it('posts the message and history with the token', async () => {
+  it('posts the message and history with the CSRF token', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ csrf_token: 'c1' }))
+    await login('secret')
     fetchMock.mockResolvedValue(streamResponse(['data: [DONE]\n\n']))
     const history = [{ role: 'user', content: 'earlier' }]
 
-    await collect(streamChatMessage('hi', history, 'tok'))
+    await collect(streamChatMessage('hi', history))
 
-    const [url, init] = fetchMock.mock.calls[0]
+    const [url, init] = fetchMock.mock.calls[1]
     expect(url).toBe(`${BASE}/chat`)
-    expect(init.headers.Authorization).toBe('Bearer tok')
+    expect(init.headers[CSRF_HEADER]).toBe('c1')
+    expect(init.headers.Authorization).toBeUndefined()
     expect(JSON.parse(init.body)).toEqual({ message: 'hi', history })
   })
 })

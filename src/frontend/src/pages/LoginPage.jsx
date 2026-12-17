@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { login } from '../api.js'
-import { TOKEN_KEY } from '../constants.js'
 import styles from './LoginPage.module.css'
 
 export default function LoginPage({ onLogin, sessionExpired = false }) {
@@ -14,9 +13,8 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
     setLoading(true)
     setError(null)
     try {
-      const { access_token } = await login(password)
-      localStorage.setItem(TOKEN_KEY, access_token)
-      onLogin(access_token)
+      await login(password)
+      onLogin()
     } catch {
       setError('Incorrect password.')
     } finally {

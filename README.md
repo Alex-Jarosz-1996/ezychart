@@ -257,17 +257,13 @@ cd src/frontend
 npm install
 ```
 
-Create `src/frontend/.env` and point it at the gateway:
-
-```dotenv
-VITE_API_URL=http://localhost:8080/api
-```
-
 ```bash
 npm run dev
 ```
 
-App: `http://localhost:5173`
+App: `http://localhost:5173`. Vite proxies `/api` to the gateway on `:8080`, so the
+app and the API share an origin as they do behind nginx, and the session cookie
+needs no CORS setup. No frontend `.env` is needed.
 
 > The backend (`:8000`), gateway (`:8080`), and backtest service (`:8090`) must all be running for full functionality.
 
@@ -275,16 +271,16 @@ App: `http://localhost:5173`
 
 ## Testing
 
-388 tests across five suites. Everything below is also run by the pre-commit
+451 tests across five suites. Everything below is also run by the pre-commit
 hooks and by CI, so a green local run means a green pipeline.
 
 | Suite | Tests | Needs a running stack? |
 |-------|-------|------------------------|
-| Backend (pytest) | 110 | No — external services are faked at the provider boundary |
-| Frontend (Vitest) | 141 | No |
-| Go gateway | 51 | No — in-memory [miniredis](https://github.com/alicebob/miniredis) |
-| Go backtest service | 68 | No — in-memory miniredis |
-| End-to-end (Playwright) | 18 | **Yes** — the full Docker stack |
+| Backend (pytest) | 144 | No — external services are faked at the provider boundary |
+| Frontend (Vitest) | 162 | No |
+| Go gateway | 53 | No — in-memory [miniredis](https://github.com/alicebob/miniredis) |
+| Go backtest service | 69 | No — in-memory miniredis |
+| End-to-end (Playwright) | 23 | **Yes** — the full Docker stack |
 
 Run everything except the end-to-end suite:
 
@@ -313,9 +309,9 @@ zero rather than omitted.
 
 ### Backend (Python / pytest)
 
-110 tests — no real API calls. Routes run through the real services; only the
-providers are faked (fake Finnhub, Massive and FMP-tool clients, and `respx` for
-HTTP).
+144 tests — no real API calls. Routes run through the real services; only the
+providers are faked (fake Finnhub, Massive and FMP-tool clients, `respx` for
+HTTP, and `fakeredis` for the login lockout).
 
 ```bash
 cd src/backend
@@ -325,6 +321,7 @@ uv run pytest -q --no-cov     # faster, no coverage
 
 | File | Tests | What it covers |
 |------|-------|---------------|
+| `integration/test_auth.py` | 40 | Session cookie attributes and claims, CSRF on writes, bearer and forged/expired/wrong-`aud`/`iss`/algorithm tokens rejected, session and logout, lockout (per IP, window, reset on success, fails closed without Redis), login logging |
 | `unit/test_chart_service.py` | 24 | Normalisation, range slicing, provider errors |
 | `unit/test_finnhub_service.py` | 13 | Metric building and rate-limit retry |
 | `unit/test_ai_service.py` | 7 | Tool allowlist, argument validation, token cap |
@@ -333,13 +330,12 @@ uv run pytest -q --no-cov     # faster, no coverage
 | `integration/test_financials.py` | 9 | `GET /api/financials/{symbol}` — shape, groups, 404, 502, 429, auth |
 | `integration/test_options.py` | 8 | Options chain — shape, empty response, 429, auth |
 | `integration/test_quote.py` | 7 | `GET /api/quote/{symbol}` — happy path, 404, 502, 429, auth |
-| `integration/test_auth.py` | 6 | Login, wrong password, missing/expired token |
 | `integration/test_ai_route.py` | 6 | SSE chat stream — tokens, error event, history, auth |
 | `integration/test_app.py` | 3 | Docs off by default; request id echoed and in every log line |
 
 ### Frontend (Vitest)
 
-141 tests — no backend connection required.
+162 tests — no backend connection required.
 
 ```bash
 cd src/frontend
@@ -362,12 +358,14 @@ npm run test:watch  # watch mode, no coverage
 | `BacktestChart.test.jsx` | 7 | Renders per strategy, signal traversal, empty and partial results |
 | `SearchBar.test.jsx` | 4 | Uppercases and trims input, blank guard, custom placeholder |
 | `QuoteCard.test.jsx` | 4 | Symbol display, `$` prefix + two decimals, null fields show `—` |
-| `LoginPage.test.jsx` | 4 | Password field, wrong password error, successful login, token persisted |
+| `api.test.js` | 18 | Request shapes, the in-memory CSRF token on writes, session check and logout, error messages, SSE parsing |
+| `LoginPage.test.jsx` | 4 | Password field, wrong password error, successful login, nothing kept in `localStorage` |
+| `logger.test.js` | 3 | Logs dropped before a session, shipped with the CSRF token during one |
 | `CompareSearchBar.test.jsx` | 4 | Uppercase on add, disabled at max, blank guard |
 
 ### Go gateway (Go test)
 
-51 tests — uses an in-memory miniredis server; no real Redis required. Tests sit
+53 tests — uses an in-memory miniredis server; no real Redis required. Tests sit
 beside the code they cover.
 
 ```bash
@@ -379,11 +377,11 @@ golangci-lint run                         # includes gosec; config in .golangci.
 
 | Package | Tests | What it covers |
 |---------|-------|---------------|
-| `internal/routes` | 27 | Route auth (including cached responses), CORS preflight, proxy passthrough, cache hit/miss, atomic quota reservation and release, behaviour with Redis down, `RuleFor()` route table, request id on proxy error logs |
+| `internal/routes` | 29 | Route auth (including cached responses, and writes without a CSRF header stopped before upstream), session and logout routes public, CORS preflight, proxy passthrough, cache hit/miss, atomic quota reservation and release, behaviour with Redis down, `RuleFor()` route table, request id on proxy error logs |
 | `internal/quota` | 9 | Quota counters and windows, release never goes negative, quota status |
 | `internal/cache` | 3 | Redis cache get/set/expiry |
 | `internal/proxy` | 1 | Both proxies bound the time to response headers |
-| `internal/middleware` | 4 | JWT checks (HS256 only, expiry required), access log and request ids, write-deadline extension |
+| `internal/middleware` | 4 | Session cookie checks (HS256 only; `exp`, `iss`, `aud` and `csrf` required; bearer refused; CSRF header on writes), access log and request ids, write-deadline extension |
 | `internal/config` | 3 | Defaults and the startup checks |
 | `cmd/gateway` | 4 | Server timeouts, slow-header connections, a chat stream outlasting `WriteTimeout` while other routes stay bounded by it |
 
@@ -403,7 +401,7 @@ golangci-lint run      # includes gosec; config in .golangci.yml
 | `internal/routes` | The run endpoint end-to-end, and golden responses: exact bytes for every strategy, two combinations and three errors (`testdata/golden`; regenerate with `go test ./internal/routes -run Golden -update` only when a change is meant to alter output) |
 | `internal/services/backtest` | Parameter validation and every range boundary, position intersection, P&L calculation |
 | `internal/services/strategy` | The SMA, RSI, MACD and VMACD signal generators |
-| `internal/middleware` | Rate limiter (per-IP budget, window expiry, shared across instances, atomic under concurrency, fails open), a spoofed `X-Forwarded-For` can't escape it, JWT checks (HS256 only, expiry required), access log with request id |
+| `internal/middleware` | Rate limiter (per-IP budget, window expiry, shared across instances, atomic under concurrency, fails open), a spoofed `X-Forwarded-For` can't escape it, session cookie checks (as in the gateway), access log with request id |
 | `internal/config` | Defaults and the startup checks |
 | `cmd/backtest` | Server timeouts |
 
@@ -435,7 +433,7 @@ automatically, so no environment variable is needed locally.
 | File | Tests | What it covers |
 |------|-------|---------------|
 | `auth.setup.js` | 1 | Logs in once and saves the session for the rest of the suite |
-| `auth.spec.js` | 9 | Login form, API auth (including warm-cache requests), malformed and expired tokens, logout |
+| `auth.spec.js` | 14 | Login form, cookie attributes and invisibility to scripts, reload, API auth (including warm-cache requests and a forged cookie), CSRF on writes, expired session, logout ending the session on the server |
 | `app.spec.js` | 8 | SPA and asset serving, tab navigation, deep links, nginx security headers, ticker lookup, a full backtest run |
 
 Two tests call live Finnhub and FMP. They accept either real data or a clearly
@@ -453,22 +451,37 @@ All examples use `http://localhost/api` (Docker). For local dev without Docker u
 
 ### `POST /api/auth/login`
 
-Returns a JWT valid for 24 hours. All other endpoints require `Authorization: Bearer <token>`.
+Sets the session: an httpOnly `__Host-ezychart_session` cookie (`Secure`,
+`SameSite=Strict`, 24 hours). The body carries the session's CSRF token, which
+every request other than `GET`, `HEAD` or `OPTIONS` must send back as
+`X-CSRF-Token`, or it gets 403. `Authorization` headers are not accepted.
+
+Five failed logins from one IP within 15 minutes lock that IP out with 429 and
+`Retry-After` until the window ends; a successful login resets the count.
 
 ```bash
-curl -X POST http://localhost/api/auth/login \
+curl -c jar -X POST http://localhost/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"password": "your_password"}'
 ```
 
 ```json
-{ "access_token": "<jwt>", "token_type": "bearer" }
+{ "csrf_token": "<token>" }
 ```
+
+### `GET /api/auth/session`
+
+Returns `{ "csrf_token": ... }` for a valid session cookie, otherwise 401. The
+app calls it on load, since scripts cannot read the cookie.
+
+### `POST /api/auth/logout`
+
+Clears the cookie; 204, with or without a session.
 
 ### `GET /api/quote/{symbol}`
 
 ```bash
-curl -H 'Authorization: Bearer <token>' http://localhost/api/quote/AAPL
+curl -b jar http://localhost/api/quote/AAPL
 ```
 
 ```json
@@ -485,7 +498,7 @@ curl -H 'Authorization: Bearer <token>' http://localhost/api/quote/AAPL
 ### `GET /api/financials/{symbol}`
 
 ```bash
-curl -H 'Authorization: Bearer <token>' http://localhost/api/financials/AAPL
+curl -b jar http://localhost/api/financials/AAPL
 ```
 
 ```json
@@ -540,7 +553,8 @@ Streams an AI response as SSE tokens. Accepts `{ message, history }`.
 
 | Status | Meaning |
 |--------|---------|
-| 401 | Missing, invalid, or expired token |
+| 401 | Missing, invalid, or expired session |
+| 403 | Write without a matching `X-CSRF-Token` |
 | 404 | Symbol not found / no data available |
-| 429 | API quota exhausted |
+| 429 | API quota exhausted, or login locked out |
 | 502 | Upstream API error |
