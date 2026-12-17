@@ -1,6 +1,0 @@
-export function toggled(set, item) {
-  const next = new Set(set)
-  if (next.has(item)) next.delete(item)
-  else next.add(item)
-  return next
-}

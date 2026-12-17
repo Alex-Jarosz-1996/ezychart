@@ -38,7 +38,14 @@ repos:
         name: eslint (frontend)
         entry: scripts/frontend-npm.sh run lint --silent
         language: system
-        files: ^src/frontend/.*\.(js|jsx)$
+        files: ^src/frontend/.*\.(js|jsx|ts|tsx)$
+        pass_filenames: false
+
+      - id: typecheck-frontend
+        name: tsc (frontend)
+        entry: scripts/frontend-npm.sh run typecheck --silent
+        language: system
+        files: ^src/frontend/.*\.(ts|tsx|json)$
         pass_filenames: false
 
       - id: vitest-frontend

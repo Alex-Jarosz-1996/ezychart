@@ -4,7 +4,7 @@ Applies `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md` (backend, frontend, go,
 react, testing, security) to EzyChart, **including the "new project" migrations**, without
 changing what the app does for its user.
 
-Status: Phases 0–4 done on branch `rules-migration`. Next: Phase 5 (TypeScript + React 19).
+Status: Phases 0–5 done on branch `rules-migration`. Next: Phase 6 (frontend architecture).
 
 ## Decisions (agreed 2026-12-17)
 
@@ -281,6 +281,65 @@ Found, not changed (pre-existing):
 - Strict TypeScript with no `any`; `.jsx`/`.js` → `.tsx`/`.ts`.
 - React 18 → 19 with the React Compiler; remove manual `useMemo`/`useCallback`.
 - **Check:** `tsc --noEmit`, lint, all 162 tests, build.
+
+**Done:**
+- React 18.3 → 19.3; TypeScript 6.0 in strict mode (plus `noUnusedLocals`/`Parameters`,
+  `verbatimModuleSyntax`, `erasableSyntaxOnly`) over app, unit tests, e2e and configs, with
+  project references and `npm run typecheck` (`tsc -b`). `npm run build` type-checks first.
+- No `any` anywhere. Response types for every endpoint live in `api.ts`. Errors are an
+  `ApiError` with a status, and callers narrow `unknown` through `isUnauthorized` and
+  `errorMessage`. The one unchecked step is `readJSON<T>`, where a response body becomes its
+  declared type (Phase 6's Zod schemas replace it).
+- React Compiler 1.0 through the Vite React plugin. All 30 components and hooks compile, and
+  the build carries the compiler's memo cache. `useMemo`/`useCallback` are gone. Four
+  `try/finally` blocks became try/catch followed by the cleanup line, and the chat stream's
+  `for await` moved into a helper outside the component: the compiler cannot yet lower either.
+- ESLint is type-aware (`typescript-eslint` recommendedTypeChecked) with the React Compiler's
+  rules. `exhaustive-deps` is an error. The five findings it raised on the old code are fixed
+  (below), not suppressed. Pre-commit runs ESLint on `.ts`/`.tsx` (it matched only `.js`/`.jsx`)
+  and gains a `tsc` hook; CI gains `npm run typecheck`.
+- Components use named exports. `ErrorBoundary` stays a class: React offers error boundaries
+  only to class components.
+- Test data comes from `src/test/factories.ts`. Test changes were type-driven only: fixture
+  types, `asOf: null` on series, `ApiError` instead of a hand-built error with a status, and
+  `rejects.toMatchObject` instead of `.catch((e) => e)` (same properties asserted).
+- Tests: frontend 162 → 173, all written before the code they cover. Two race tests fail on
+  the old code, and both candle tests in `series.test.ts` fail when the old pricing is put
+  back. The rest (a third options test, four App tests, two `series` tests) pin behaviour
+  that the refactor touched and pass on both. Coverage 65/61/59/66 → 80/73/77/86; the floor is raised to
+  78/70/75/83.
+- Checks: `tsc -b`, ESLint, Vitest with coverage, build, `npm audit` clean, Docker images
+  rebuilt, full Playwright run green (23/23). Live: candle mode with RSI and MACD draws real
+  curves (none contain NaN), and every tab opens with no page errors.
+
+**Fixed along the way (behaviour changes, each with a test):**
+- **Stale responses.** StockChart and OptionsChain showed whichever request finished last, so
+  a slow 1y chart could replace a newer 1w one. Loading is now derived from a request key, and
+  an effect cleanup drops any response that is no longer current.
+- **Indicators in candle mode.** RSI, MACD and VMACD read a `price` field that candles lack,
+  so all three were NaN and drew nothing. Candles are now priced at their close.
+
+**Restructured, same behaviour (pinned by tests that pass on the old code and the new):**
+- OptionsChain reset its strike filter in an effect when the symbol changed; App now keys it
+  on the symbol, so it remounts clean.
+- App loaded the saved compare list from an effect whose dependencies were incomplete. It now
+  starts from the session check (`useEffectEvent`) and from login.
+
+**Deviations:**
+- TypeScript 6, not 7: `typescript-eslint` supports `<6.1`.
+- Vite stays on 6. The compiler runs as a Babel plugin, so no Vite major is needed; the Vite
+  upgrade belongs with Phase 6's router work.
+- `happy-dom` 20 → 21 and in-range patch bumps (vite 6.4.6, ws, zod, semver, cross-spawn)
+  clear six `npm audit` advisories, two of them critical. They were already present at
+  Phase 4 and published since; CI's `npm audit --audit-level=high` would have failed.
+- Removed as dead: BacktestChart's band-width offset (Recharts 3's scale has no `bandwidth`,
+  so the offset was always 0).
+
+**Found, not changed:**
+- `jsdom` is a dev dependency but tests run under happy-dom.
+- The production bundle is one 500 kB+ chunk; Phase 6's lazy routes split it.
+- Recharts warns about a −1 width when a chart mounts before its container has a size.
+  Seen in the live run; not yet checked against the pre-migration build.
 
 ### Phase 6: Frontend architecture
 - Organise by feature: `features/{quote,compare,chart,options,backtest,research,auth}`, plus `pages/`, `api/`, `components/`, `hooks/`, `utils/` and `constants/`.

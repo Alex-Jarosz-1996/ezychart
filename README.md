@@ -12,7 +12,7 @@ Browser → Nginx :80 → Go Gateway :8080 → FastAPI :8000 → Finnhub / FMP /
 - **Go gateway** — sits between the browser and the backend; enforces per-API rate quotas, caches GET responses in Redis, and proxies backtest requests directly to the Go backtest service
 - **FastAPI backend** — handles auth, aggregates data from external APIs, and serves the AI chat endpoint
 - **Go backtest service** — stateless strategy runner; receives price data from the frontend, runs SMA / RSI / MACD / VMACD strategies, and returns trade-level results
-- **React frontend** — served by Nginx; no backend ports are exposed to the host
+- **React frontend** — React 19 and strict TypeScript, built with the React Compiler, served by Nginx; no backend ports are exposed to the host
 
 ---
 
@@ -126,7 +126,7 @@ REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 | Go | 1.26.12+ | local gateway / backtest dev |
 | Python | 3.12 | local backend dev |
 | [uv](https://docs.astral.sh/uv/) | 0.13+ | local backend dev (dependencies and lockfile) |
-| Node.js | 18+ | local frontend dev |
+| Node.js | 24 (`src/frontend/.nvmrc`; 20.11+ works) | local frontend dev |
 
 ---
 
@@ -271,13 +271,13 @@ needs no CORS setup. No frontend `.env` is needed.
 
 ## Testing
 
-451 tests across five suites. Everything below is also run by the pre-commit
+462 tests across five suites. Everything below is also run by the pre-commit
 hooks and by CI, so a green local run means a green pipeline.
 
 | Suite | Tests | Needs a running stack? |
 |-------|-------|------------------------|
 | Backend (pytest) | 144 | No — external services are faked at the provider boundary |
-| Frontend (Vitest) | 162 | No |
+| Frontend (Vitest) | 173 | No |
 | Go gateway | 53 | No — in-memory [miniredis](https://github.com/alicebob/miniredis) |
 | Go backtest service | 69 | No — in-memory miniredis |
 | End-to-end (Playwright) | 23 | **Yes** — the full Docker stack |
@@ -286,7 +286,7 @@ Run everything except the end-to-end suite:
 
 ```bash
 cd src/backend  && uv run pytest
-cd src/frontend && npm run lint && npm test
+cd src/frontend && npm run lint && npm run typecheck && npm test
 cd src/gateway  && go test -race ./...
 cd src/backtest && go test -race ./...
 ```
@@ -300,7 +300,7 @@ coverage improves.
 | Suite | Current | Floor | Configured in |
 |-------|---------|-------|---------------|
 | Backend | 92% | 90% | `src/backend/pyproject.toml` |
-| Frontend | 65% | 65 / 61 / 59 / 66 (stmt/branch/func/line) | `src/frontend/vite.config.js` |
+| Frontend | 80% | 78 / 70 / 75 / 83 (stmt/branch/func/line) | `src/frontend/vite.config.ts` |
 
 Coverage runs on every invocation of `pytest` and `npm test`, so local runs
 report the same figure CI does. Test files are excluded from the measurement and
@@ -335,33 +335,36 @@ uv run pytest -q --no-cov     # faster, no coverage
 
 ### Frontend (Vitest)
 
-162 tests — no backend connection required.
+173 tests — no backend connection required.
 
 ```bash
 cd src/frontend
-npm run lint        # ESLint, including the react-hooks rules
+npm run lint        # ESLint with type-aware rules and the React Compiler's checks
+npm run typecheck   # tsc in strict mode, app and test sources alike
 npm test            # single run, with coverage and the gate
 npm run test:watch  # watch mode, no coverage
 ```
 
 | File | Tests | What it covers |
 |------|-------|---------------|
-| `indicators.test.js` | 20 | `calcSMA`, `calcRSI`, `calcMACD`, `calcVMACD` — null propagation, rolling averages, histogram invariant |
-| `MetricsGroup.test.jsx` | 16 | Dollar / percent / percent_decimal formatting, series `asOf` date, null filtering |
-| `CompareTable.test.jsx` | 15 | Formatting, loading/error states, remove button, sort |
-| `BacktestPanel.test.jsx` | 15 | Symbol load, strategy selection and parameters, run lifecycle, error handling |
-| `TradesTable.test.jsx` | 13 | Compounded totals, formatting, empty strategies, CSV export |
-| `ReportedFinancials.test.jsx` | 13 | Section titles, B/M suffixes, empty sections skipped |
-| `StockChart.test.jsx` | 10 | Mode and range toggles, loading/error/empty states |
-| `chartUtils.test.js` | 9 | `niceScale` — tick ordering, range coverage, flat/zero/non-finite inputs |
-| `OptionsChain.test.jsx` | 7 | Calls/puts display, strike filter, loading/error states |
-| `BacktestChart.test.jsx` | 7 | Renders per strategy, signal traversal, empty and partial results |
-| `SearchBar.test.jsx` | 4 | Uppercases and trims input, blank guard, custom placeholder |
-| `QuoteCard.test.jsx` | 4 | Symbol display, `$` prefix + two decimals, null fields show `—` |
-| `api.test.js` | 18 | Request shapes, the in-memory CSRF token on writes, session check and logout, error messages, SSE parsing |
-| `LoginPage.test.jsx` | 4 | Password field, wrong password error, successful login, nothing kept in `localStorage` |
-| `logger.test.js` | 3 | Logs dropped before a session, shipped with the CSRF token during one |
-| `CompareSearchBar.test.jsx` | 4 | Uppercase on add, disabled at max, blank guard |
+| `indicators.test.ts` | 20 | `calcSMA`, `calcRSI`, `calcMACD`, `calcVMACD` — null propagation, rolling averages, histogram invariant |
+| `MetricsGroup.test.tsx` | 16 | Dollar / percent / percent_decimal formatting, series `asOf` date, null filtering |
+| `CompareTable.test.tsx` | 15 | Formatting, loading/error states, remove button, sort |
+| `BacktestPanel.test.tsx` | 15 | Symbol load, strategy selection and parameters, run lifecycle, error handling |
+| `TradesTable.test.tsx` | 13 | Compounded totals, formatting, empty strategies, CSV export |
+| `ReportedFinancials.test.tsx` | 13 | Section titles, B/M suffixes, empty sections skipped |
+| `StockChart.test.tsx` | 11 | Mode and range toggles, loading/error/empty states, a stale response never replaces a newer one |
+| `chartUtils.test.ts` | 9 | `niceScale` — tick ordering, range coverage, flat/zero/non-finite inputs |
+| `OptionsChain.test.tsx` | 9 | Calls/puts display, strike filter, loading/error states, stale responses ignored |
+| `BacktestChart.test.tsx` | 7 | Renders per strategy, signal traversal, empty and partial results |
+| `SearchBar.test.tsx` | 4 | Uppercases and trims input, blank guard, custom placeholder |
+| `QuoteCard.test.tsx` | 4 | Symbol display, `$` prefix + two decimals, null fields show `—` |
+| `api.test.ts` | 18 | Request shapes, the in-memory CSRF token on writes, session check and logout, error messages, SSE parsing |
+| `LoginPage.test.tsx` | 4 | Password field, wrong password error, successful login, nothing kept in `localStorage` |
+| `logger.test.ts` | 3 | Logs dropped before a session, shipped with the CSRF token during one |
+| `CompareSearchBar.test.tsx` | 4 | Uppercase on add, disabled at max, blank guard |
+| `App.test.tsx` | 4 | Login gate, saved compare list loaded after the session check or a login, options strike reset per symbol |
+| `series.test.ts` | 4 | Chart data in date order; candles priced at their close, so indicators work in candle mode |
 
 ### Go gateway (Go test)
 
@@ -407,7 +410,7 @@ golangci-lint run      # includes gosec; config in .golangci.yml
 
 ### End-to-end (Playwright)
 
-18 tests against the **real Docker stack** — nginx, the Go gateway, FastAPI, the
+23 tests against the **real Docker stack** — nginx, the Go gateway, FastAPI, the
 backtest service and Redis. These cover the wiring between services, which the
 unit suites cannot see: a gateway serving cached responses without auth, an
 nginx config that fails to start, a session-expiry path that never fires.
@@ -416,7 +419,7 @@ nginx config that fails to start, a session-expiry path that never fires.
 cd src/frontend
 npm run e2e        # starts the stack if it is not already up
 npm run e2e:ui     # Playwright UI mode, for debugging a failure
-npx playwright test e2e/auth.spec.js   # a single spec
+npx playwright test e2e/auth.spec.ts   # a single spec
 ```
 
 First run only, to fetch the browser:
@@ -432,9 +435,9 @@ automatically, so no environment variable is needed locally.
 
 | File | Tests | What it covers |
 |------|-------|---------------|
-| `auth.setup.js` | 1 | Logs in once and saves the session for the rest of the suite |
-| `auth.spec.js` | 14 | Login form, cookie attributes and invisibility to scripts, reload, API auth (including warm-cache requests and a forged cookie), CSRF on writes, expired session, logout ending the session on the server |
-| `app.spec.js` | 8 | SPA and asset serving, tab navigation, deep links, nginx security headers, ticker lookup, a full backtest run |
+| `auth.setup.ts` | 1 | Logs in once and saves the session for the rest of the suite |
+| `auth.spec.ts` | 14 | Login form, cookie attributes and invisibility to scripts, reload, API auth (including warm-cache requests and a forged cookie), CSRF on writes, expired session, logout ending the session on the server |
+| `app.spec.ts` | 8 | SPA and asset serving, tab navigation, deep links, nginx security headers, ticker lookup, a full backtest run |
 
 Two tests call live Finnhub and FMP. They accept either real data or a clearly
 reported upstream error, so a provider outage does not fail the build — but a
