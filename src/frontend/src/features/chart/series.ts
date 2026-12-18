@@ -1,8 +1,7 @@
+import { queryOptions } from '@tanstack/react-query'
 import { getCandlestickChart, getEODChart, getIntradayChart, type ChartRange, type Interval } from '../../api'
 import { calcMACD, calcRSI, calcSMA, calcVMACD } from './indicators'
-
-export type Mode = 'eod' | 'intraday'
-export type ChartStyle = 'line' | 'candlestick'
+import type { ChartStyle, ChartView, Mode } from './view'
 
 // Every row carries the price the line chart and the indicators use: the EOD
 // price, or a candle's close.
@@ -51,6 +50,12 @@ export async function fetchSeries(
     : await getIntradayChart(symbol, interval)
   return { kind: 'ohlc', rows: byDate(data).map((candle) => ({ ...candle, price: candle.close })) }
 }
+
+export const seriesQuery = (symbol: string, { mode, style, range, interval }: ChartView) =>
+  queryOptions({
+    queryKey: ['chart', symbol, mode, style, range, interval],
+    queryFn: () => fetchSeries(symbol, mode, style, range, interval),
+  })
 
 export function toChartRows({ rows }: Series): ChartRow[] {
   if (!rows.length) return []

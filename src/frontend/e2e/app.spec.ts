@@ -11,13 +11,13 @@ test.describe('application shell', () => {
 
   test('serves the SPA and its assets', async ({ page }) => {
     // A blank page with a 200 would still "work" by status code alone.
-    await expect(page.getByRole('button', { name: 'Ticker', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Ticker', exact: true })).toBeVisible()
   })
 
   test('switches between every tab', async ({ page }) => {
     for (const label of ['Compare', 'Chart', 'Options', 'Backtest', 'Ticker']) {
       await openTab(page, label)
-      await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible()
+      await expect(page.getByRole('link', { name: label, exact: true })).toHaveAttribute('aria-current', 'page')
     }
   })
 
@@ -33,6 +33,27 @@ test.describe('application shell', () => {
     expect(headers['x-content-type-options']).toBe('nosniff')
     expect(headers['x-frame-options']).toBe('DENY')
     expect(headers['content-security-policy']).toContain("default-src 'self'")
+  })
+})
+
+test.describe('URL state', () => {
+  test('opens a deep-linked chart with its range', async ({ page }) => {
+    await page.goto('/chart/AAPL?range=6m')
+
+    await expect(page.getByRole('button', { name: '6m', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(
+      page.locator('.recharts-wrapper').first().or(page.getByRole('alert')),
+    ).toBeVisible({ timeout: 30_000 })
+  })
+
+  test('keeps the compare list across a reload', async ({ page }) => {
+    await page.goto('/compare?tickers=AAPL')
+    await expect(page.getByRole('button', { name: 'Remove AAPL' })).toBeVisible()
+
+    await page.goto('/compare')
+
+    await expect(page).toHaveURL(/tickers=AAPL/)
+    await expect(page.getByRole('button', { name: 'Remove AAPL' })).toBeVisible()
   })
 })
 

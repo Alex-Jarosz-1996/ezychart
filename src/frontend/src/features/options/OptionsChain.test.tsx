@@ -1,7 +1,9 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { screen, fireEvent, waitFor } from '@testing-library/react'
+import { useState } from 'react'
 import { vi } from 'vitest'
+import { renderWithClient } from '../../test/renderApp'
 import { OptionsChain } from './OptionsChain'
-import * as api from '../../api'
+import * as market from '../../api/market'
 import type { OptionsChainResponse } from '../../api'
 import { deferred } from '../../test/factories'
 
@@ -17,18 +19,24 @@ beforeEach(() => {
   vi.restoreAllMocks()
 })
 
-test('shows loading while fetching', () => {
-  vi.spyOn(api, 'fetchOptionsChain').mockReturnValue(new Promise(() => {}))
+// Holds the strike filter as the options page does in the URL.
+function Chain({ symbol }: { symbol: string }) {
+  const [strike, setStrike] = useState<number>()
+  return <OptionsChain symbol={symbol} strike={strike} onStrikeChange={setStrike} />
+}
 
-  render(<OptionsChain symbol="AAPL" onUnauthorized={vi.fn()} />)
+test('shows loading while fetching', () => {
+  vi.spyOn(market, 'fetchOptionsChain').mockReturnValue(new Promise(() => {}))
+
+  renderWithClient(<Chain symbol="AAPL" />)
 
   expect(screen.getByText(/loading/i)).toBeInTheDocument()
 })
 
 test('renders calls and puts tables after load', async () => {
-  vi.spyOn(api, 'fetchOptionsChain').mockResolvedValue(MOCK_DATA)
+  vi.spyOn(market, 'fetchOptionsChain').mockResolvedValue(MOCK_DATA)
 
-  render(<OptionsChain symbol="AAPL" onUnauthorized={vi.fn()} />)
+  renderWithClient(<Chain symbol="AAPL" />)
 
   await waitFor(() => expect(screen.queryByText(/loading/i)).not.toBeInTheDocument())
 
@@ -40,27 +48,17 @@ test('renders calls and puts tables after load', async () => {
 })
 
 test('shows error message on API failure', async () => {
-  vi.spyOn(api, 'fetchOptionsChain').mockRejectedValue(new Error('Polygon error'))
+  vi.spyOn(market, 'fetchOptionsChain').mockRejectedValue(new Error('Polygon error'))
 
-  render(<OptionsChain symbol="AAPL" onUnauthorized={vi.fn()} />)
+  renderWithClient(<Chain symbol="AAPL" />)
 
   await waitFor(() => expect(screen.getByText('Polygon error')).toBeInTheDocument())
 })
 
-test('calls onUnauthorized on 401 error', async () => {
-  const onUnauthorized = vi.fn()
-  const unauth = new api.ApiError('Invalid token', 401)
-  vi.spyOn(api, 'fetchOptionsChain').mockRejectedValue(unauth)
-
-  render(<OptionsChain symbol="AAPL" onUnauthorized={onUnauthorized} />)
-
-  await waitFor(() => expect(onUnauthorized).toHaveBeenCalledOnce())
-})
-
 test('shows empty state when no contracts returned', async () => {
-  vi.spyOn(api, 'fetchOptionsChain').mockResolvedValue(MOCK_EMPTY)
+  vi.spyOn(market, 'fetchOptionsChain').mockResolvedValue(MOCK_EMPTY)
 
-  render(<OptionsChain symbol="ZZZZZ" onUnauthorized={vi.fn()} />)
+  renderWithClient(<Chain symbol="ZZZZZ" />)
 
   await waitFor(() => expect(screen.queryByText(/loading/i)).not.toBeInTheDocument())
 
@@ -68,18 +66,10 @@ test('shows empty state when no contracts returned', async () => {
   expect(screen.getByText('No puts found.')).toBeInTheDocument()
 })
 
-test('does not fetch when symbol is null', () => {
-  const spy = vi.spyOn(api, 'fetchOptionsChain')
-
-  render(<OptionsChain symbol={null} onUnauthorized={vi.fn()} />)
-
-  expect(spy).not.toHaveBeenCalled()
-})
-
 test('passes strike price to API when filter is applied', async () => {
-  const spy = vi.spyOn(api, 'fetchOptionsChain').mockResolvedValue(MOCK_DATA)
+  const spy = vi.spyOn(market, 'fetchOptionsChain').mockResolvedValue(MOCK_DATA)
 
-  render(<OptionsChain symbol="AAPL" onUnauthorized={vi.fn()} />)
+  renderWithClient(<Chain symbol="AAPL" />)
 
   await waitFor(() => expect(spy).toHaveBeenCalledWith('AAPL', null))
 
@@ -94,8 +84,8 @@ test('passes strike price to API when filter is applied', async () => {
 })
 
 test('keeps the current contracts visible while a strike filter loads', async () => {
-  const spy = vi.spyOn(api, 'fetchOptionsChain').mockResolvedValueOnce(MOCK_DATA)
-  render(<OptionsChain symbol="AAPL" onUnauthorized={vi.fn()} />)
+  const spy = vi.spyOn(market, 'fetchOptionsChain').mockResolvedValueOnce(MOCK_DATA)
+  renderWithClient(<Chain symbol="AAPL" />)
   await screen.findByText('AAPL May 11 2026 $235 Call')
   spy.mockReturnValue(new Promise(() => {}))
 
@@ -113,8 +103,8 @@ test('shows the newest strike filter when an older request finishes last', async
     puts: [],
   })
   const slow = deferred<OptionsChainResponse>()
-  const spy = vi.spyOn(api, 'fetchOptionsChain').mockResolvedValueOnce(MOCK_DATA)
-  render(<OptionsChain symbol="AAPL" onUnauthorized={vi.fn()} />)
+  const spy = vi.spyOn(market, 'fetchOptionsChain').mockResolvedValueOnce(MOCK_DATA)
+  renderWithClient(<Chain symbol="AAPL" />)
   await screen.findByText('AAPL May 11 2026 $235 Call')
 
   spy.mockReturnValueOnce(slow.promise)

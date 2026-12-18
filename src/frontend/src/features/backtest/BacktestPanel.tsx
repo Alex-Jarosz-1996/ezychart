@@ -1,9 +1,10 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import {
+  candlesQuery,
   errorMessage,
-  getCandlestickChart,
   runBacktest,
-  type BacktestResponse,
+  type Candle,
   type PricePoint,
   type StrategyKey,
 } from '../../api'
@@ -100,17 +101,40 @@ function NumberField({ label, value, min, max, onChange }: NumberFieldProps) {
   )
 }
 
-export function BacktestPanel() {
-  const [symbol, setSymbol] = useState('')
-  const [input, setInput] = useState('')
+interface RunInput {
+  symbol: string
+  strategies: StrategyKey[]
+  params: Partial<Params>
+}
+
+interface Props {
+  symbol: string | undefined
+  onSymbolChange: (symbol: string) => void
+}
+
+const toPricePoints = (candles: Candle[]) =>
+  [...candles]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((p): PricePoint => ({ date: p.date, close: p.close, volume: p.volume ?? 0 }))
+
+export function BacktestPanel({ symbol, onSymbolChange }: Props) {
+  const queryClient = useQueryClient()
+  const [input, setInput] = useState(symbol ?? '')
   const [selectedStrategies, setSelectedStrategies] = useState<StrategyKey[]>(['sma'])
   const [params, setParams] = useState(INITIAL_PARAMS)
   const [initialInvestment, setInitialInvestment] = useState(DEFAULT_INVESTMENT)
-  const [priceData, setPriceData] = useState<PricePoint[] | null>(null)
-  const [results, setResults] = useState<BacktestResponse['results'] | null>(null)
-  const [buyAndHoldPct, setBuyAndHoldPct] = useState<number | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+
+  const run = useMutation({
+    mutationFn: async ({ symbol, strategies, params }: RunInput) => {
+      const chart = await queryClient.fetchQuery(candlesQuery(symbol, HISTORY_RANGE))
+      const prices = toPricePoints(chart.data)
+      return { prices, response: await runBacktest(prices, strategies, params) }
+    },
+  })
+  // A run answers for the symbol it was started on; a new symbol starts clean.
+  const current = run.variables?.symbol === symbol
+  const outcome = current ? run.data : undefined
+  const error = current && run.error ? errorMessage(run.error) : null
 
   const toggleStrategy = (strat: StrategyKey) => {
     setSelectedStrategies((prev) =>
@@ -126,35 +150,13 @@ export function BacktestPanel() {
   const handleSearch = (e: FormEvent) => {
     e.preventDefault()
     const sym = input.trim().toUpperCase()
-    if (sym) {
-      setSymbol(sym)
-      setPriceData(null)
-      setResults(null)
-      setError(null)
-    }
+    if (sym) onSymbolChange(sym)
   }
 
-  const handleRun = async () => {
+  const handleRun = () => {
     if (!symbol) return
-    setLoading(true)
-    setError(null)
-    setResults(null)
-    try {
-      const chart = await getCandlestickChart(symbol, HISTORY_RANGE)
-      const prices = [...chart.data]
-        .sort((a, b) => a.date.localeCompare(b.date))
-        .map((p): PricePoint => ({ date: p.date, close: p.close, volume: p.volume ?? 0 }))
-
-      setPriceData(prices)
-
-      const selectedParams = Object.fromEntries(selectedStrategies.map((key) => [key, params[key]]))
-      const resp = await runBacktest(prices, selectedStrategies, selectedParams)
-      setResults(resp.results)
-      setBuyAndHoldPct(resp.buy_and_hold_pct)
-    } catch (e: unknown) {
-      setError(errorMessage(e))
-    }
-    setLoading(false)
+    const selectedParams = Object.fromEntries(selectedStrategies.map((key) => [key, params[key]]))
+    run.mutate({ symbol, strategies: selectedStrategies, params: selectedParams })
   }
 
   return (
@@ -210,18 +212,22 @@ export function BacktestPanel() {
             <NumberField label="Amount ($)" min={1} value={initialInvestment} onChange={setInitialInvestment} />
           </ParamGroup>
 
-          <button className={styles.runBtn} onClick={handleRun} disabled={loading}>
-            {loading ? 'Running…' : 'Run Backtest'}
+          <button className={styles.runBtn} onClick={handleRun} disabled={run.isPending}>
+            {run.isPending ? 'Running…' : 'Run Backtest'}
           </button>
         </div>
       )}
 
       {error && <div className={styles.error}>{error}</div>}
 
-      {results && priceData && (
+      {outcome && (
         <>
-          <BacktestChart priceData={priceData} results={results} />
-          <TradesTable results={results} initialInvestment={initialInvestment} buyAndHoldPct={buyAndHoldPct} />
+          <BacktestChart priceData={outcome.prices} results={outcome.response.results} />
+          <TradesTable
+            results={outcome.response.results}
+            initialInvestment={initialInvestment}
+            buyAndHoldPct={outcome.response.buy_and_hold_pct}
+          />
         </>
       )}
     </div>

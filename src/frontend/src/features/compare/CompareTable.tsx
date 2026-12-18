@@ -122,7 +122,7 @@ export function CompareTable({ tickers, data, onRemove }: Props) {
             {sorted.map((symbol) => (
               <tr key={symbol}>
                 <td className={styles.td}>
-                  <button className={styles.removeBtn} onClick={() => onRemove(symbol)}>×</button>
+                  <button className={styles.removeBtn} onClick={() => onRemove(symbol)} aria-label={`Remove ${symbol}`}>×</button>
                 </td>
                 <TickerCells symbol={symbol} entry={data[symbol]} visibleCols={visibleCols} />
               </tr>

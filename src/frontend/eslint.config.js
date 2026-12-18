@@ -41,6 +41,10 @@ export default defineConfig(
 
       // JSX event handlers may be async; React ignores the returned promise.
       '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: { attributes: false } }],
+      // TanStack Router's redirect() is thrown by design; it is a Response, not an Error.
+      '@typescript-eslint/only-throw-error': ['error', {
+        allow: [{ from: 'package', package: '@tanstack/router-core', name: 'Redirect' }],
+      }],
 
       // Deliberately unused bindings are named with a leading underscore.
       '@typescript-eslint/no-unused-vars': [

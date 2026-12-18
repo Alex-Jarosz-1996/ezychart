@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { errorMessage, fetchOptionsChain, isUnauthorized, type OptionsChainResponse, type OptionsContract } from '../../api'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useState, type FormEvent } from 'react'
+import { errorMessage, optionsChainQuery, type OptionsContract } from '../../api'
 import styles from './OptionsChain.module.css'
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -20,56 +21,31 @@ function formatTicker(ticker: string) {
   return `${underlying} ${month} ${day} ${year} ${strikeStr} ${contractType}`
 }
 
-// Which strike filter the last answer was for. Loading is "the last answer is
-// not for the current filter", and a late answer to an older filter is dropped.
-interface Settled {
-  strikePrice: number | null
-  error: string | null
-}
-
 interface Props {
-  symbol: string | null
-  onUnauthorized: () => void
+  symbol: string
+  strike: number | undefined
+  onStrikeChange: (strike: number | undefined) => void
 }
 
 // Holds one symbol's chain: give it a new key for a new symbol.
-export function OptionsChain({ symbol, onUnauthorized }: Props) {
-  const [chain, setChain] = useState<OptionsChainResponse | null>(null)
-  const [settled, setSettled] = useState<Settled | null>(null)
-  const [strikeInput, setStrikeInput] = useState('')
-  const [strikePrice, setStrikePrice] = useState<number | null>(null)
-
+export function OptionsChain({ symbol, strike, onStrikeChange }: Props) {
+  const [strikeInput, setStrikeInput] = useState(strike === undefined ? '' : String(strike))
   // The previous chain stays visible while a new strike filter loads.
-  useEffect(() => {
-    if (!symbol) return
-    let isCurrent = true
-    fetchOptionsChain(symbol, strikePrice).then(
-      (data) => {
-        if (!isCurrent) return
-        setChain(data)
-        setSettled({ strikePrice, error: null })
-      },
-      (error: unknown) => {
-        if (!isCurrent) return
-        setSettled({ strikePrice, error: isUnauthorized(error) ? null : errorMessage(error) })
-        if (isUnauthorized(error)) onUnauthorized()
-      },
-    )
-    return () => { isCurrent = false }
-  }, [symbol, strikePrice, onUnauthorized])
+  const query = useQuery({ ...optionsChainQuery(symbol, strike ?? null), placeholderData: keepPreviousData })
 
-  const loading = Boolean(symbol) && (settled === null || settled.strikePrice !== strikePrice)
-  const error = loading ? null : settled?.error ?? null
+  const loading = query.isFetching
+  const error = !loading && query.error ? errorMessage(query.error) : null
+  const chain = query.data
 
   const handleStrikeSubmit = (e: FormEvent) => {
     e.preventDefault()
     const val = parseFloat(strikeInput)
-    setStrikePrice(isNaN(val) || val <= 0 ? null : val)
+    onStrikeChange(isNaN(val) || val <= 0 ? undefined : val)
   }
 
   const handleStrikeClear = () => {
     setStrikeInput('')
-    setStrikePrice(null)
+    onStrikeChange(undefined)
   }
 
   if (!chain && loading) return <div className={styles.loading}>Loading...</div>
@@ -86,13 +62,14 @@ export function OptionsChain({ symbol, onUnauthorized }: Props) {
             min="0"
             step="any"
             placeholder="Strike price (optional)"
+            aria-label="Strike price"
             value={strikeInput}
             onChange={(e) => setStrikeInput(e.target.value)}
             className={styles.strikeInput}
           />
         </div>
         <button type="submit" className={styles.filterBtn}>Filter</button>
-        {strikePrice !== null && (
+        {strike !== undefined && (
           <button type="button" className={styles.clearBtn} onClick={handleStrikeClear}>Clear</button>
         )}
       </form>

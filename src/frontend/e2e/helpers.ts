@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import type { BrowserContext, Page } from '@playwright/test'
+import { expect, type BrowserContext, type Page } from '@playwright/test'
 
 /** The httpOnly cookie the backend sets on login (see app/routes/dependencies.py). */
 export const SESSION_COOKIE = '__Host-ezychart_session'
@@ -46,7 +46,12 @@ if (!PASSWORD) {
   )
 }
 
-/** Switch to one of the app's top-level tabs. */
+/**
+ * Switch to one of the app's top-level tabs, which are links, and wait for its
+ * page: pages load lazily, and until one renders the previous one is on screen.
+ */
 export async function openTab(page: Page, label: string) {
-  await page.getByRole('button', { name: label, exact: true }).click()
+  const tab = page.getByRole('link', { name: label, exact: true })
+  await tab.click()
+  await expect(tab).toHaveAttribute('aria-current', 'page')
 }

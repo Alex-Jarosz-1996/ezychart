@@ -91,10 +91,10 @@ describe('CompareTable', () => {
     expect(screen.getByText('Not found')).toBeInTheDocument()
   })
 
-  it('calls onRemove when × button is clicked', async () => {
+  it('calls onRemove when the remove button is clicked', async () => {
     const onRemove = vi.fn()
     render(<CompareTable tickers={['AAPL']} data={makeData()} onRemove={onRemove} />)
-    await userEvent.click(screen.getByRole('button', { name: '×' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove AAPL' }))
     expect(onRemove).toHaveBeenCalledWith('AAPL')
   })
 

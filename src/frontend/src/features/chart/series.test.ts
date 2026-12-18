@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import * as api from '../../api'
+import * as market from '../../api/market'
 import { fetchSeries, toChartRows } from './series'
 import { makeCandle } from '../../test/factories'
 
@@ -15,7 +15,7 @@ beforeEach(() => {
 
 describe('fetchSeries', () => {
   it('prices candles at their close, in date order', async () => {
-    vi.spyOn(api, 'getCandlestickChart').mockResolvedValue({
+    vi.spyOn(market, 'getCandlestickChart').mockResolvedValue({
       symbol: 'AAPL',
       range: '1y',
       data: [makeCandle({ date: '2024-01-02', close: 11 }), makeCandle({ date: '2024-01-01', close: 10 })],
@@ -28,7 +28,7 @@ describe('fetchSeries', () => {
   })
 
   it('uses the EOD line endpoint for the line chart', async () => {
-    const eod = vi.spyOn(api, 'getEODChart').mockResolvedValue({ symbol: 'AAPL', range: '1m', data: [] })
+    const eod = vi.spyOn(market, 'getEODChart').mockResolvedValue({ symbol: 'AAPL', range: '1m', data: [] })
 
     const series = await fetchSeries('AAPL', 'eod', 'line', '1m', 'minute')
 
@@ -41,7 +41,7 @@ describe('toChartRows', () => {
   // The candle view used to read a `price` field candles do not have, so its
   // RSI and MACD panels were computed from undefined and drew nothing.
   it('computes indicators for candles from their closes', async () => {
-    vi.spyOn(api, 'getCandlestickChart').mockResolvedValue({ symbol: 'AAPL', range: '1y', data: candles(30) })
+    vi.spyOn(market, 'getCandlestickChart').mockResolvedValue({ symbol: 'AAPL', range: '1y', data: candles(30) })
     const series = await fetchSeries('AAPL', 'eod', 'candlestick', '1y', 'minute')
 
     const rows = toChartRows(series)

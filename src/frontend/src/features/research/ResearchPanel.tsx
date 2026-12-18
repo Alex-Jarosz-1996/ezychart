@@ -1,10 +1,11 @@
-import { useState, useRef, useEffect, type FormEvent } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { lazy, Suspense, useState, useRef, useEffect, type FormEvent } from 'react'
 import { errorMessage, streamChatMessage, type ChatTurn } from '../../api'
 import styles from './ResearchPanel.module.css'
 
+const ChatMarkdown = lazy(() => import('./ChatMarkdown').then((m) => ({ default: m.ChatMarkdown })))
+
 interface Message {
+  id: string
   role: 'user' | 'ai'
   content: string
   error?: boolean
@@ -52,7 +53,7 @@ export function ResearchPanel() {
       .slice(-HISTORY_CONTEXT_MESSAGES)
 
     // Append user message and empty AI placeholder in one update
-    setHistory(h => [...h, { role: 'user', content: msg }, { role: 'ai', content: '' }])
+    setHistory(h => [...h, { id: crypto.randomUUID(), role: 'user', content: msg }, { id: crypto.randomUUID(), role: 'ai', content: '' }])
     setLoading(true)
 
     try {
@@ -60,7 +61,7 @@ export function ResearchPanel() {
         setHistory(h => replaceLast(h, last => ({ ...last, content: last.content + chunk }))))
     } catch (e: unknown) {
       const content = `Error: ${errorMessage(e)}`
-      setHistory(h => replaceLast(h, () => ({ role: 'ai', content, error: true })))
+      setHistory(h => replaceLast(h, (last) => ({ ...last, content, error: true })))
     }
     setLoading(false)
   }
@@ -103,11 +104,11 @@ export function ResearchPanel() {
             const isLastAi = i === history.length - 1 && msg.role === 'ai'
             const showTyping = loading && isLastAi && !msg.content
             return (
-              <div key={i} className={msg.role === 'user' ? styles.userMsg : msg.error ? styles.errorMsg : styles.aiMsg}>
+              <div key={msg.id} className={msg.role === 'user' ? styles.userMsg : msg.error ? styles.errorMsg : styles.aiMsg}>
                 {showTyping
                   ? <span className={styles.typing}>●●●</span>
                   : msg.role === 'ai' && !msg.error
-                    ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                    ? <Suspense fallback={msg.content}><ChatMarkdown>{msg.content}</ChatMarkdown></Suspense>
                     : msg.content
                 }
               </div>

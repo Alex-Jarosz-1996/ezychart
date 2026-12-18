@@ -1,29 +1,20 @@
+import { useMutation } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
-import { login } from '../../api'
-import styles from './LoginPage.module.css'
+import { login, type Session } from '../../api'
+import styles from './LoginForm.module.css'
 
 interface Props {
-  onLogin: () => void
+  onLogin: (session: Session) => void
   sessionExpired?: boolean
 }
 
-export function LoginPage({ onLogin, sessionExpired = false }: Props) {
+export function LoginForm({ onLogin, sessionExpired = false }: Props) {
   const [password, setPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+  const attempt = useMutation({ mutationFn: login, onSuccess: onLogin })
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
-    if (!password) return
-    setLoading(true)
-    setError(null)
-    try {
-      await login(password)
-      onLogin()
-    } catch {
-      setError('Incorrect password.')
-    }
-    setLoading(false)
+    if (password) attempt.mutate(password)
   }
 
   return (
@@ -38,17 +29,17 @@ export function LoginPage({ onLogin, sessionExpired = false }: Props) {
             placeholder="Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            disabled={loading}
+            disabled={attempt.isPending}
             autoFocus
           />
-          <button className={styles.button} type="submit" disabled={loading}>
-            {loading ? 'Logging in…' : 'Log in'}
+          <button className={styles.button} type="submit" disabled={attempt.isPending}>
+            {attempt.isPending ? 'Logging in…' : 'Log in'}
           </button>
         </form>
-        {sessionExpired && !error && (
+        {sessionExpired && !attempt.isError && (
           <p className={styles.error}>Your session has expired. Please log in again.</p>
         )}
-        {error && <p className={styles.error}>{error}</p>}
+        {attempt.isError && <p className={styles.error}>Incorrect password.</p>}
       </div>
     </div>
   )
