@@ -4,7 +4,7 @@ Applies `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md` (backend, frontend, go,
 react, testing, security) to EzyChart, **including the "new project" migrations**, without
 changing what the app does for its user.
 
-Status: Phases 0–5 done on branch `rules-migration`. Next: Phase 6 (frontend architecture).
+Status: Phases 0–6 done on branch `rules-migration`. Next: Phase 7 (CI and supply chain).
 
 ## Decisions (agreed 2026-12-17)
 
@@ -354,6 +354,79 @@ Found, not changed (pre-existing):
   - Edge: a deep link such as `/chart/AAPL?range=6m` loads directly; the compare list survives a reload.
   - Failure: each view shows its loading, empty and error states.
   - Verified by: Vitest + MSW for new tests, the Playwright suite, and a build with the bundle split into chunks.
+
+**Done** (four commits, `Phase 6 (1/4)` to `(4/4)`):
+- Feature folders: `features/{quote,compare,chart,options,backtest,research,auth}`, one page
+  per route in `pages/`, shared UI in `components/`, and `api/` split into a client, Zod
+  schemas and one module per endpoint group. Every response is parsed against its schema; a
+  malformed body is an `ApiError`, while untyped Finnhub values are tolerated as before.
+- TanStack Router (code-based routes, so no codegen): `/ticker/AAPL`,
+  `/chart/AAPL?range=6m&mode=…&style=…`, `/options/AAPL?strike=150`, `/backtest/AAPL`,
+  `/compare?tickers=AAPL,MSFT`, `/login` and a not-found page. Search params are validated by
+  Zod and fall back to their defaults; defaults are kept out of the URL. Each tab reopens its
+  own last URL. The compare list lives in the URL, and storage remembers the last list for the
+  Compare tab and a bare `/compare`. Every page loads lazily.
+- Login is a route. A logged-out deep link goes to `/login?redirect=…` and back afterwards;
+  only same-site paths are accepted, so the parameter cannot redirect off-site. The session
+  check fails closed.
+- TanStack Query for quote, financials, compare, chart, options and the session; the backtest
+  run is a mutation. Keys include every parameter. No retries and no refetch on focus, to
+  protect API quotas; data is fresh for 60 s. A 401 from any query or mutation ends the
+  session in one place (`createApp.ts`).
+- React Hook Form with Zod for login and the backtest. The backtest schema mirrors the
+  backtest service's limits, so a bad value shows beside its field before any request. Errors
+  are each input's accessible description; submit is disabled while pending; a failed login
+  keeps the typed password.
+- Every route has an error boundary (`defaultErrorComponent`): a crashing view shows an error
+  with a retry, and the tabs and the research panel keep working. Caught errors are logged
+  with a trimmed stack; the message itself is not shown.
+- Design tokens: chart, button, shadow and row-tint colours are CSS variables in
+  `styles/global.css`; no hex values remain outside it. The candlestick chart reads tokens'
+  computed values, since its canvas cannot resolve `var()`.
+- Stable keys for chat messages (a UUID each), backtest markers and trade rows. Losing trades
+  on the backtest chart are hollow, so profit and loss do not rely on colour alone; numbers
+  already carried a sign. Tabs are links in a labelled `nav` with `aria-current`; toggles use
+  `aria-pressed`; every input has a label; several had only a placeholder.
+- StockChart (437 lines) split into controls, price chart and indicator panels; BacktestPanel
+  into the panel, form, field and strategy table.
+- The Markdown renderer loads with the first chat answer: entry chunk 609 kB → 452 kB, under
+  Vite's warning, with a chunk per page.
+- Tests: frontend 173 → 206, total 497; Playwright 23 → 25 (a deep-linked chart, the compare
+  list across a reload). New tests were written first and mock the network with MSW. Existing
+  tests changed only where the move forced it: harnesses that hold the URL state, spies on
+  the module that defines a call, tabs found as links. Three tests moved to `routing.test.tsx`
+  (no fetch without a symbol, for chart and options; a 401 ending the session). Coverage
+  82/73/84/90; floor raised to 80/71/81/87.
+- Checks: `tsc -b`, ESLint, Vitest (three consecutive green runs while the router landed),
+  build, Docker image rebuilt, Playwright 25/25. Live: candlestick chart and a backtest run
+  screenshotted in the dark theme.
+
+**Behaviour changes:**
+- Any 401, including one from the chart or a backtest run, now ends the session. Before, only
+  the quote and options paths did.
+- When an options strike filter fails, the error replaces the chain instead of sitting above
+  the previous one.
+- RSI reference lines and the candlestick tooltip follow the theme. The tooltip was light in
+  both themes, and the canvas's axis text was a `var()` string the canvas could not resolve.
+- Backtest results use the investment submitted with the run, not whatever is typed later.
+
+**Fixed along the way:**
+- The trades table never coloured per-trade profit: `.table td` outranked `.pos`/`.neg`.
+
+**Deviations:**
+- Vite stays on 6: code-based routes need no router plugin, so no Vite major is needed.
+- Skeleton placeholders keep index keys. They are fixed, never reorder, and have nothing else
+  to key on.
+- The TradingView attribution link is hidden through the library's `attributionLogo` option
+  rather than an injected stylesheet. Same result.
+
+**Found, not changed:**
+- The chart library's licence asks for attribution to TradingView when its logo is hidden. The
+  app hid it before this phase and still does; this needs a decision.
+- An empty, untracked `src/frontend/src/components/Screener/` folder exists. It isn't part of
+  this work and was left alone.
+- The candlestick chart reads theme colours when it draws, so switching theme mid-view
+  updates its axis text on the next load.
 
 ### Phase 7: CI and supply chain
 - Pin every action to a commit SHA; set least-privilege `permissions:`; Node 20 → 24.

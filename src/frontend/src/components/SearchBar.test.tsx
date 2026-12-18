@@ -4,6 +4,11 @@ import { vi } from 'vitest'
 import { SearchBar } from './SearchBar'
 
 describe('SearchBar', () => {
+  it('names its field for assistive technology', () => {
+    render(<SearchBar onSearch={() => {}} />)
+    expect(screen.getByRole('textbox', { name: 'Ticker symbol' })).toBeInTheDocument()
+  })
+
   it('renders input and button', () => {
     render(<SearchBar onSearch={() => {}} />)
     expect(screen.getByRole('textbox')).toBeInTheDocument()

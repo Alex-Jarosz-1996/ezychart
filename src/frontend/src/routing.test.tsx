@@ -1,6 +1,7 @@
 import { http, HttpResponse } from 'msw'
 import { screen, waitFor } from '@testing-library/react'
 import { COMPARE_TICKERS_KEY } from './constants/storageKeys'
+import * as quoteCard from './features/quote/QuoteCard'
 import { handlers, noSessionHandler } from './test/handlers'
 import { renderApp } from './test/renderApp'
 import { server } from './test/server'
@@ -187,5 +188,33 @@ describe('compare list', () => {
     expect(await screen.findByText(/add up to/i)).toBeInTheDocument()
     expect(localStorage.getItem(COMPARE_TICKERS_KEY)).toBe('[]')
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+})
+
+describe('a view that crashes', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {}) // React reports the caught error
+  })
+
+  it('is replaced by an error, and the other tabs still work', async () => {
+    vi.spyOn(quoteCard, 'QuoteCard').mockImplementation(() => { throw new Error('render failed') })
+    const { user } = renderApp('/ticker/AAPL')
+
+    expect(await screen.findByText('This view failed to load.')).toBeInTheDocument()
+    expect(screen.queryByText('render failed')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('link', { name: 'Compare' }))
+    expect(await screen.findByPlaceholderText(/add ticker/i)).toBeInTheDocument()
+  })
+
+  it('renders again after a retry', async () => {
+    const crash = vi.spyOn(quoteCard, 'QuoteCard').mockImplementation(() => { throw new Error('render failed') })
+    const { user } = renderApp('/ticker/AAPL')
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+
+    crash.mockRestore()
+    await user.click(retry)
+
+    expect(await screen.findByText('189.5', { exact: false })).toBeInTheDocument()
   })
 })

@@ -48,8 +48,8 @@
   color: var(--text-secondary);
 }
 
-.pos { color: #22c55e; }
-.neg { color: #f87171; }
+.pos { color: var(--positive); }
+.neg { color: var(--negative); }
 
 .exportBtn {
   margin-left: auto;
@@ -95,7 +95,8 @@
   border-bottom: 1px solid var(--border);
 }
 
-.table td {
+/* Zero specificity, so the .pos and .neg colours win. */
+:where(.table td) {
   padding: 8px 12px 8px 0;
   color: var(--text-primary);
   border-bottom: 1px solid var(--border);

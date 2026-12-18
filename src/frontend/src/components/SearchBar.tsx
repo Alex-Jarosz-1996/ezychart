@@ -23,6 +23,7 @@ export function SearchBar({ onSearch, placeholder = 'Enter ticker symbol...' }: 
         value={value}
         onChange={(e) => setValue(e.target.value)}
         placeholder={placeholder}
+        aria-label="Ticker symbol"
         maxLength={MAX_SYMBOL_LENGTH}
       />
       <button className={styles.button} type="submit">Search</button>

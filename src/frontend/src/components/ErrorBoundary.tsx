@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
-import { logger } from '../api/logger'
+import { logRenderError } from '../api/logger'
+import { ErrorFallback } from './ErrorFallback'
 
 interface Props {
   children: ReactNode
@@ -18,22 +19,11 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    logger.error(error.message, {
-      stack: error.stack?.slice(0, 500),
-      componentStack: info.componentStack?.slice(0, 500),
-    })
+    logRenderError(error, info.componentStack)
   }
 
   render() {
-    if (this.state.error) {
-      return (
-        <div style={{ padding: '2rem', textAlign: 'center' }}>
-          <h2>Something went wrong</h2>
-          <p style={{ color: '#888', marginBottom: '1rem' }}>{this.state.error.message}</p>
-          <button onClick={() => this.setState({ error: null })}>Try again</button>
-        </div>
-      )
-    }
-    return this.props.children
+    if (!this.state.error) return this.props.children
+    return <ErrorFallback title="Something went wrong." onRetry={() => this.setState({ error: null })} />
   }
 }

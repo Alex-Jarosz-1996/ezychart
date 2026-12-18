@@ -8,17 +8,17 @@
   border-radius: 50%;
   background: var(--btn-primary);
   border: none;
-  color: #fff;
+  color: var(--on-accent);
   font-size: 20px;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-raised);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .toggleBtn:hover {
-  background: #2563eb;
+  background: var(--btn-primary-hover);
 }
 
 .panel {
@@ -34,7 +34,7 @@
   flex-direction: column;
   transform: translateX(100%);
   transition: transform 0.25s ease;
-  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-panel);
 }
 
 .panelOpen {
@@ -125,7 +125,7 @@
   max-width: 85%;
   padding: 10px 14px;
   background: var(--btn-primary);
-  color: #fff;
+  color: var(--on-accent);
   border-radius: var(--radius-md);
   font-size: 13px;
   line-height: 1.5;
@@ -260,7 +260,7 @@
   background: var(--btn-primary);
   border: none;
   border-radius: var(--radius-md);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -268,7 +268,7 @@
 }
 
 .sendBtn:hover:not(:disabled) {
-  background: #2563eb;
+  background: var(--btn-primary-hover);
 }
 
 .sendBtn:disabled {

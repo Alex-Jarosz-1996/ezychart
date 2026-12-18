@@ -4,6 +4,11 @@ import { vi } from 'vitest'
 import { CompareSearchBar } from './CompareSearchBar'
 
 describe('CompareSearchBar', () => {
+  it('names its field for assistive technology', () => {
+    render(<CompareSearchBar onAdd={() => {}} count={0} max={10} />)
+    expect(screen.getByRole('textbox', { name: 'Ticker to add' })).toBeInTheDocument()
+  })
+
   it('renders input, button, and counter', () => {
     render(<CompareSearchBar onAdd={() => {}} count={2} max={10} />)
     expect(screen.getByRole('textbox')).toBeInTheDocument()

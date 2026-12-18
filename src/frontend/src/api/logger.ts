@@ -25,3 +25,15 @@ export const logger = {
   warn:  (message: string, context?: Context) => emit('warn',  message, context),
   error: (message: string, context?: Context) => emit('error', message, context),
 }
+
+// Enough of a trace to place the failure without shipping whole stacks.
+const LOGGED_TRACE_LENGTH = 500
+
+/** Logs an error that a boundary caught while rendering. */
+export function logRenderError(thrown: unknown, componentStack: string | null | undefined) {
+  const error = thrown instanceof Error ? thrown : new Error(String(thrown))
+  logger.error(error.message, {
+    stack: error.stack?.slice(0, LOGGED_TRACE_LENGTH),
+    componentStack: componentStack?.slice(0, LOGGED_TRACE_LENGTH),
+  })
+}

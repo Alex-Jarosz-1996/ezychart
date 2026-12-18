@@ -139,9 +139,9 @@
 }
 
 .callRow {
-  background: rgba(34, 197, 94, 0.05);
+  background: var(--call-row-bg);
 }
 
 .putRow {
-  background: rgba(239, 68, 68, 0.05);
+  background: var(--put-row-bg);
 }

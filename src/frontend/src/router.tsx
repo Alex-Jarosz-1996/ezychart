@@ -11,7 +11,9 @@ import {
 } from '@tanstack/react-router'
 import { z } from 'zod'
 import { sessionQuery } from './api'
+import { logRenderError } from './api/logger'
 import { App } from './App'
+import { RouteError } from './components/RouteError'
 import { DEFAULT_CHART_VIEW, chartViewSchema } from './features/chart/view'
 import { formatTickers, parseTickers, readCompareList, saveCompareList } from './features/compare/storage'
 import { NotFoundPage } from './pages/NotFoundPage'
@@ -117,7 +119,14 @@ const routeTree = rootRoute.addChildren([
 ])
 
 export const createAppRouter = (queryClient: QueryClient, history: RouterHistory) =>
-  createRouter({ routeTree, history, context: { queryClient } })
+  createRouter({
+    routeTree,
+    history,
+    context: { queryClient },
+    // Each page fails on its own: the tabs and the research panel stay usable.
+    defaultErrorComponent: RouteError,
+    defaultOnCatch: (error, info) => logRenderError(error, info.componentStack),
+  })
 
 export type AppRouter = ReturnType<typeof createAppRouter>
 

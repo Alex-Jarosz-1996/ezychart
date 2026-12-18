@@ -123,6 +123,7 @@ export function ResearchPanel() {
             value={input}
             onChange={e => setInput(e.target.value)}
             placeholder="Ask anything..."
+            aria-label="Research question"
             disabled={loading}
             autoComplete="off"
           />

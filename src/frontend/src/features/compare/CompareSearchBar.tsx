@@ -29,6 +29,7 @@ export function CompareSearchBar({ onAdd, count, max = 10 }: Props) {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="Add ticker..."
+          aria-label="Ticker to add"
           maxLength={MAX_SYMBOL_LENGTH}
           disabled={full}
         />

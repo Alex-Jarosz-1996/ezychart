@@ -90,8 +90,8 @@ export function TradesTable({ results, initialInvestment = 10_000, buyAndHoldPct
                     </tr>
                   </thead>
                   <tbody>
-                    {trades.map((tr, i) => (
-                      <tr key={i}>
+                    {trades.map((tr) => (
+                      <tr key={tr.buy_date}>
                         <td>{formatIsoDate(tr.buy_date)}</td>
                         <td>${tr.buy_price.toFixed(2)}</td>
                         <td>{formatIsoDate(tr.sell_date)}</td>

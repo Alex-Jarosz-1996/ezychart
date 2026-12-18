@@ -12,11 +12,17 @@ Browser → Nginx :80 → Go Gateway :8080 → FastAPI :8000 → Finnhub / FMP /
 - **Go gateway** — sits between the browser and the backend; enforces per-API rate quotas, caches GET responses in Redis, and proxies backtest requests directly to the Go backtest service
 - **FastAPI backend** — handles auth, aggregates data from external APIs, and serves the AI chat endpoint
 - **Go backtest service** — stateless strategy runner; receives price data from the frontend, runs SMA / RSI / MACD / VMACD strategies, and returns trade-level results
-- **React frontend** — React 19 and strict TypeScript, built with the React Compiler, served by Nginx; no backend ports are exposed to the host
+- **React frontend** — React 19 and strict TypeScript, built with the React Compiler, served by Nginx; no backend ports are exposed to the host. TanStack Router keeps each view in the URL, TanStack Query fetches and caches, and forms use React Hook Form with Zod
 
 ---
 
 ## Features
+
+Every view has its own URL, so it can be bookmarked, shared or reloaded:
+`/ticker/AAPL`, `/chart/AAPL?range=6m&style=candlestick`, `/options/AAPL?strike=150`,
+`/backtest/AAPL` and `/compare?tickers=AAPL,MSFT`. Each tab reopens where it was last left.
+A logged-out visit to any of them goes through the login page and back. If a view fails,
+it shows an error in its place and the other tabs keep working.
 
 ### Ticker tab
 
@@ -66,7 +72,7 @@ O:AAPL260513C00200000  →  AAPL May 13 2026 $200 Call
 
 ### Compare tab
 
-Add up to 10 tickers and view their financial metrics side by side in a sortable table. Data is loaded in parallel; individual ticker errors don't block the rest. Tickers persist across page refreshes via `localStorage`.
+Add up to 10 tickers and view their financial metrics side by side in a sortable table. Data is loaded in parallel; individual ticker errors don't block the rest. The list lives in the URL; the last one is also remembered in `localStorage`, so the Compare tab reopens it.
 
 ### Backtest tab
 
@@ -271,16 +277,16 @@ needs no CORS setup. No frontend `.env` is needed.
 
 ## Testing
 
-462 tests across five suites. Everything below is also run by the pre-commit
+497 tests across five suites. Everything below is also run by the pre-commit
 hooks and by CI, so a green local run means a green pipeline.
 
 | Suite | Tests | Needs a running stack? |
 |-------|-------|------------------------|
 | Backend (pytest) | 144 | No — external services are faked at the provider boundary |
-| Frontend (Vitest) | 173 | No |
+| Frontend (Vitest) | 206 | No — the network is mocked with [MSW](https://mswjs.io) |
 | Go gateway | 53 | No — in-memory [miniredis](https://github.com/alicebob/miniredis) |
 | Go backtest service | 69 | No — in-memory miniredis |
-| End-to-end (Playwright) | 23 | **Yes** — the full Docker stack |
+| End-to-end (Playwright) | 25 | **Yes** — the full Docker stack |
 
 Run everything except the end-to-end suite:
 
@@ -335,7 +341,7 @@ uv run pytest -q --no-cov     # faster, no coverage
 
 ### Frontend (Vitest)
 
-173 tests — no backend connection required.
+206 tests — no backend connection required. New tests mock the network with MSW (`src/test/handlers.ts`); tests sit beside the code they cover.
 
 ```bash
 cd src/frontend
@@ -347,22 +353,25 @@ npm run test:watch  # watch mode, no coverage
 
 | File | Tests | What it covers |
 |------|-------|---------------|
+| `routing.test.tsx` | 21 | Login and back to a deep link, session expiry, logout; every view's state in the URL (range, strike, compare list), bad search values falling back, tabs remembering their view, the not-found page, a crashing view contained and retried |
 | `indicators.test.ts` | 20 | `calcSMA`, `calcRSI`, `calcMACD`, `calcVMACD` — null propagation, rolling averages, histogram invariant |
 | `MetricsGroup.test.tsx` | 16 | Dollar / percent / percent_decimal formatting, series `asOf` date, null filtering |
 | `CompareTable.test.tsx` | 15 | Formatting, loading/error states, remove button, sort |
 | `BacktestPanel.test.tsx` | 15 | Symbol load, strategy selection and parameters, run lifecycle, error handling |
 | `TradesTable.test.tsx` | 13 | Compounded totals, formatting, empty strategies, CSV export |
 | `ReportedFinancials.test.tsx` | 13 | Section titles, B/M suffixes, empty sections skipped |
-| `StockChart.test.tsx` | 11 | Mode and range toggles, loading/error/empty states, a stale response never replaces a newer one |
+| `StockChart.test.tsx` | 10 | Mode and range toggles, loading/error/empty states, a stale response never replaces a newer one |
 | `chartUtils.test.ts` | 9 | `niceScale` — tick ordering, range coverage, flat/zero/non-finite inputs |
-| `OptionsChain.test.tsx` | 9 | Calls/puts display, strike filter, loading/error states, stale responses ignored |
+| `OptionsChain.test.tsx` | 7 | Calls/puts display, strike filter, loading/error states, stale responses ignored |
 | `BacktestChart.test.tsx` | 7 | Renders per strategy, signal traversal, empty and partial results |
-| `SearchBar.test.tsx` | 4 | Uppercases and trims input, blank guard, custom placeholder |
+| `SearchBar.test.tsx` | 5 | Labelled field, uppercases and trims input, blank guard, custom placeholder |
 | `QuoteCard.test.tsx` | 4 | Symbol display, `$` prefix + two decimals, null fields show `—` |
 | `api.test.ts` | 18 | Request shapes, the in-memory CSRF token on writes, session check and logout, error messages, SSE parsing |
-| `LoginPage.test.tsx` | 4 | Password field, wrong password error, successful login, nothing kept in `localStorage` |
+| `LoginForm.test.tsx` | 6 | Password field, wrong password shown on the field with the input kept, empty password not sent, successful login, nothing kept in `localStorage` |
+| `BacktestForm.test.tsx` | 6 | Parameter limits matching the backtest service, ordered pairs (short < long, oversold < overbought), empty fields, unselected strategies ignored |
+| `schemas.test.ts` | 5 | Responses checked against Zod schemas: malformed bodies refused, untyped provider values tolerated |
 | `logger.test.ts` | 3 | Logs dropped before a session, shipped with the CSRF token during one |
-| `CompareSearchBar.test.tsx` | 4 | Uppercase on add, disabled at max, blank guard |
+| `CompareSearchBar.test.tsx` | 5 | Labelled field, uppercase on add, disabled at max, blank guard |
 | `App.test.tsx` | 4 | Login gate, saved compare list loaded after the session check or a login, options strike reset per symbol |
 | `series.test.ts` | 4 | Chart data in date order; candles priced at their close, so indicators work in candle mode |
 
@@ -437,7 +446,7 @@ automatically, so no environment variable is needed locally.
 |------|-------|---------------|
 | `auth.setup.ts` | 1 | Logs in once and saves the session for the rest of the suite |
 | `auth.spec.ts` | 14 | Login form, cookie attributes and invisibility to scripts, reload, API auth (including warm-cache requests and a forged cookie), CSRF on writes, expired session, logout ending the session on the server |
-| `app.spec.ts` | 8 | SPA and asset serving, tab navigation, deep links, nginx security headers, ticker lookup, a full backtest run |
+| `app.spec.ts` | 10 | SPA and asset serving, tab navigation, deep links (including a chart with its range), the compare list across a reload, nginx security headers, ticker lookup, a full backtest run |
 
 Two tests call live Finnhub and FMP. They accept either real data or a clearly
 reported upstream error, so a provider outage does not fail the build — but a

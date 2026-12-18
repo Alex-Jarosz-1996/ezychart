@@ -24,27 +24,38 @@ import {
 import { formatIsoDate, parseIsoDate } from '../../utils/format'
 import styles from './BacktestChart.module.css'
 
-const PROFIT_COLOR = '#22c55e'
-const LOSS_COLOR   = '#ef4444'
-const LEGEND_ITEMS = [
-  { fill: PROFIT_COLOR, label: 'Profit' },
-  { fill: LOSS_COLOR,   label: 'Loss'   },
-]
+const PROFIT_COLOR = 'var(--chart-up)'
+const LOSS_COLOR   = 'var(--chart-down)'
 const MARKER_SIZE = 8
+const LEGEND_ITEMS = [
+  { profitable: true,  label: 'Profit' },
+  { profitable: false, label: 'Loss'   },
+]
+const LEGEND_MARKER_BOX = `-${MARKER_SIZE + 1} -${MARKER_SIZE + 1} ${2 * MARKER_SIZE + 2} ${2 * MARKER_SIZE + 2}`
 
 interface Marker {
+  id: string
   date: string
   price: number
-  fill: string
+  profitable: boolean
+  isBuy: boolean
+}
+
+interface TriangleProps {
+  cx: number
+  cy: number
+  profitable: boolean
   isBuy: boolean
 }
 
 // Buy markers point up from below the price; sell markers point down from above.
-function Triangle({ cx, cy, fill, isBuy }: { cx: number; cy: number; fill: string; isBuy: boolean }) {
+// Losing trades are hollow, so the outcome does not rest on colour alone.
+function Triangle({ cx, cy, profitable, isBuy }: TriangleProps) {
   const tip = isBuy ? cy - MARKER_SIZE : cy + MARKER_SIZE
   const base = isBuy ? cy + MARKER_SIZE : cy - MARKER_SIZE
   const points = `${cx},${tip} ${cx - MARKER_SIZE},${base} ${cx + MARKER_SIZE},${base}`
-  return <polygon points={points} fill={fill} opacity={0.9} />
+  const color = profitable ? PROFIT_COLOR : LOSS_COLOR
+  return <polygon points={points} fill={profitable ? color : 'none'} stroke={color} strokeWidth={2} opacity={0.9} />
 }
 
 // Uses Recharts 3 hooks to get the live axis scales and draw triangles at exact positions.
@@ -55,11 +66,11 @@ function SignalMarkers({ signals }: { signals: Marker[] }) {
 
   return (
     <g>
-      {signals.map((s, i) => {
+      {signals.map((s) => {
         const cx = xScale(s.date)
         const cy = yScale(s.price)
         if (cx == null || cy == null || isNaN(cx) || isNaN(cy)) return null
-        return <Triangle key={i} cx={cx} cy={cy} fill={s.fill} isBuy={s.isBuy} />
+        return <Triangle key={s.id} cx={cx} cy={cy} profitable={s.profitable} isBuy={s.isBuy} />
       })}
     </g>
   )
@@ -80,7 +91,7 @@ export function BacktestChart({ priceData, results }: Props) {
 
   const allSignals: Marker[] = []
 
-  Object.values(results).forEach((result) => {
+  Object.entries(results).forEach(([strategy, result]) => {
     // Map each buy/sell date to its trade's profit so we can colour by outcome
     const profitMap = new Map<string, number>()
     result.trades?.forEach((t) => {
@@ -91,9 +102,10 @@ export function BacktestChart({ priceData, results }: Props) {
     result.signals.forEach((s) => {
       const profit = profitMap.get(`${s.date}-${s.type}`) ?? 0
       allSignals.push({
+        id: `${strategy}-${s.date}-${s.type}`,
         date: s.date,
         price: s.price,
-        fill: profit >= 0 ? PROFIT_COLOR : LOSS_COLOR,
+        profitable: profit >= 0,
         isBuy: s.type === 'buy',
       })
     })
@@ -107,7 +119,9 @@ export function BacktestChart({ priceData, results }: Props) {
       <div className={styles.legend}>
         {LEGEND_ITEMS.map((item) => (
           <span key={item.label} className={styles.legendItem}>
-            <span className={styles.legendDot} style={{ background: item.fill }} />
+            <svg className={styles.legendMarker} viewBox={LEGEND_MARKER_BOX} aria-hidden="true">
+              <Triangle cx={0} cy={0} profitable={item.profitable} isBuy />
+            </svg>
             {item.label}
           </span>
         ))}
