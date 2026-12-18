@@ -61,6 +61,26 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.fieldGroup > legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fieldError {
+  color: var(--error-text);
+  font-size: 12px;
 }
 
 .label {
@@ -134,14 +154,4 @@
 .runBtn:disabled {
   opacity: 0.5;
   cursor: default;
-}
-
-.error {
-  padding: 12px 16px;
-  background: rgba(248, 113, 113, 0.08);
-  border: 1px solid rgba(248, 113, 113, 0.3);
-  border-radius: 8px;
-  font-size: 13px;
-  color: var(--error-text, #f87171);
-  margin-bottom: 16px;
 }

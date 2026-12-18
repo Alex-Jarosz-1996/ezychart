@@ -1,4 +1,5 @@
 import { screen, fireEvent, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { renderWithClient } from '../../test/renderApp'
 import { LoginForm } from './LoginForm'
@@ -52,4 +53,31 @@ test('keeps nothing in localStorage on success', async () => {
 
   await waitFor(() => expect(onLogin).toHaveBeenCalled())
   expect(localStorage.length).toBe(0)
+})
+
+describe('validation', () => {
+  test('asks for the password instead of sending an empty one', async () => {
+    const loginSpy = vi.spyOn(session, 'login')
+    const user = userEvent.setup()
+
+    renderWithClient(<LoginForm onLogin={() => {}} />)
+    await user.click(screen.getByRole('button', { name: 'Log in' }))
+
+    expect(await screen.findByPlaceholderText('Password')).toHaveAccessibleDescription('Enter the password.')
+    expect(loginSpy).not.toHaveBeenCalled()
+  })
+
+  test('keeps the typed password and marks the field after a wrong one', async () => {
+    vi.spyOn(session, 'login').mockRejectedValue(new Error('Invalid password'))
+    const user = userEvent.setup()
+
+    renderWithClient(<LoginForm onLogin={() => {}} />)
+    await user.type(screen.getByPlaceholderText('Password'), 'wrong')
+    await user.click(screen.getByRole('button', { name: 'Log in' }))
+
+    const field = screen.getByPlaceholderText('Password')
+    await waitFor(() => expect(field).toHaveAccessibleDescription('Incorrect password.'))
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(field).toHaveValue('wrong')
+  })
 })
