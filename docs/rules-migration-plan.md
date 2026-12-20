@@ -4,7 +4,7 @@ Applies `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md` (backend, frontend, go,
 react, testing, security) to EzyChart, **including the "new project" migrations**, without
 changing what the app does for its user.
 
-Status: Phases 0–6 done on branch `rules-migration`. Next: Phase 7 (CI and supply chain).
+Status: Phases 0–7 done on branch `rules-migration`. Next: Phase 8 (full verification).
 
 ## Decisions (agreed 2026-12-17)
 
@@ -434,6 +434,76 @@ Found, not changed (pre-existing):
 - Extend Dependabot to every ecosystem.
 - Run the frontend container on a non-root nginx image.
 - **Check:** CI green on the branch.
+
+**Done:**
+- Every action is pinned to a commit SHA, on its current major. All now run on the
+  Node 24 Actions runtime; the v4 actions ran on Node 20, which GitHub retired. Workflow
+  tokens are read-only (`contents: read` in CI, none in CD), and checkout does not persist
+  credentials. CI's Node version comes from `src/frontend/.nvmrc` (24), and govulncheck is
+  pinned to v1.11.0.
+- New CI jobs, each run locally first: Semgrep `p/owasp-top-ten`, gitleaks over the whole
+  history (63 commits, no leaks), trivy `config`, zizmor. ESLint gains
+  `eslint-plugin-security` and `react/no-danger`. golangci-lint already ran gosec and CI
+  already ran `go test -race`, so those needed no change. ruff `S` and pip-audit were in
+  place from Phase 1.
+- Dependabot covers npm, uv (was pip), both Go modules, the four Dockerfiles, the compose
+  file and GitHub Actions. Each waits until a release is a week old (`cooldown`). uv has the
+  same week (`exclude-newer = "7 days"`). The lock records the span, not a date, so
+  `--locked` stays valid as time passes.
+- Base images pinned by digest: node 24.24.0, nginx-unprivileged 1.30.6, Alpine 3.25.1
+  (was 3.19, past end of life), python 3.12.16, golang 1.26.12, uv 0.13.15, redis 7.4.12.
+- The frontend runs non-root on `nginx-unprivileged`, at 8080/8443 inside the container;
+  compose maps 80 and 443 to them. All four services now run non-root. To read the TLS key,
+  the container joins a host group through `group_add: ${TLS_GID:-101}`. Unset, that is its
+  own group and changes nothing. The README gives the one-time host step and a certbot
+  deploy hook. Proven locally with a certbot-style owner-only key: nginx exits until the
+  key is group-readable, then serves HTTPS with every process as uid 101.
+- Healthchecks moved from compose into each Dockerfile, so they ship with the image
+  (trivy DS-0026). Redis keeps its compose healthcheck because it uses the upstream image.
+- Checks: every scanner clean (zizmor: one finding ignored with a reason, below). golangci-lint
+  and govulncheck clean on both Go services. Backend 144 tests, mypy clean. Frontend lint
+  clean, `npm audit` clean. Images rebuilt, all containers healthy and non-root,
+  Playwright 25/25. The production nginx config was run against a test certificate.
+
+**Fixed (scanner findings):**
+- CD deployed any successful CI run whose `head_branch` was `main`. A fork's pull request
+  from a branch named `main` matches that too. CD now also requires a push event from this
+  repository. zizmor still flags the `workflow_run` trigger itself; that finding is ignored
+  inline, citing the guard.
+- CD wrote the commit SHA into the remote script through `${{ }}`. It now passes it as an
+  environment variable. ssh-action gained an optional `fingerprint`
+  (`DEPLOY_HOST_FINGERPRINT` secret); while it is unset, the host key is not checked,
+  as before. `script_stop` was removed upstream; the script's own `set -Eeuo pipefail`
+  does its job.
+- nginx forwarded the client's `Host` header upstream, and the HTTP→HTTPS redirect used it,
+  so a forged header steered the redirect. The redirect now targets `${DOMAIN}` (checked:
+  `Host: evil.example` redirects to the configured domain). Nothing upstream read `Host`, so
+  nginx no longer sets it.
+
+**Behaviour changes:**
+- **Production needs the one-time TLS host step before this deploys** (README,
+  "Production deployment"). Without it the frontend container exits.
+- The certbot hook also reloads nginx after a renewal. Before, a renewed certificate was
+  picked up only on the next restart.
+- The uv cooldown relocked five transitive packages to the releases before their 15 December
+  versions (pyyaml, sse-starlette 4 → 3, uncalled-for, urllib3, virtualenv). pip-audit finds
+  no known vulnerabilities in them, and the 144 tests pass.
+
+**Deviations:**
+- `security/detect-object-injection` is off. It flags every `obj[key]` without seeing types,
+  64 warnings here, all on keys TypeScript limits to a union or a number.
+- Go runtime images stay on Alpine, not distroless or scratch: their healthchecks probe with
+  Alpine's `wget`.
+- Scanners run from pinned container images or `uvx`, not their marketplace actions, which
+  keeps third-party action code out of CI.
+- **Not yet verified:** "CI green on the branch" needs the branch pushed; every job's
+  command was run locally instead.
+
+**Found, not changed:**
+- npm reports esbuild's install script as not covered by `allowScripts`. This predates
+  Phase 7, and builds work without the script.
+- The pre-commit hooks for gitleaks and ruff are pinned by tag, which can move, rather than
+  by commit.
 
 ### Phase 8: Full verification
 - Run the whole Playwright suite against `docker compose up` with the real `.env` (uses some API quota).

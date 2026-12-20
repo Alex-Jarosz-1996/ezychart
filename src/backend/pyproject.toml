@@ -33,6 +33,9 @@ dev = [
 
 [tool.uv]
 package = false
+# Resolve only releases at least a week old, past the window in which most
+# compromised packages are caught and pulled.
+exclude-newer = "7 days"
 
 [tool.ruff.lint]
 select = [

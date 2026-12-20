@@ -1,6 +1,6 @@
 # --- HTTP: redirect all traffic to HTTPS ---
 server {
-    listen 80;
+    listen 8080;
     server_name ${DOMAIN};
 
     # Container health probe. Answers on plain HTTP so the healthcheck needs no
@@ -11,12 +11,12 @@ server {
         return 200 "ok\n";
     }
 
-    return 301 https://$host$request_uri;
+    return 301 https://${DOMAIN}$request_uri;
 }
 
 # --- HTTPS ---
 server {
-    listen 443 ssl;
+    listen 8443 ssl;
     server_name ${DOMAIN};
 
     ssl_certificate     /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
@@ -46,7 +46,6 @@ server {
     # disables inheritance from the server block
     location = /api/chat {
         proxy_pass http://gateway:8080/api/chat;
-        proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_buffering off;
@@ -65,7 +64,6 @@ server {
     location /api/backtest/ {
         client_max_body_size 512k;
         proxy_pass http://gateway:8080/api/backtest/;
-        proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_read_timeout 30s;
@@ -74,7 +72,6 @@ server {
     # Proxy API calls through the Go gateway (quota tracking + caching)
     location /api/ {
         proxy_pass http://gateway:8080/api/;
-        proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_read_timeout 30s;

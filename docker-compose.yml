@@ -1,6 +1,6 @@
 services:
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     command: redis-server --requirepass ${REDIS_PASSWORD}
     expose:
       - "6379"
@@ -25,11 +25,6 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
     logging:
       driver: json-file
       options:
@@ -50,11 +45,6 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:8090/health"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
     logging:
       driver: json-file
       options:
@@ -80,11 +70,6 @@ services:
         condition: service_healthy
       backtest:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
     logging:
       driver: json-file
       options:
@@ -102,25 +87,21 @@ services:
       # Restrict envsubst to DOMAIN so nginx's runtime variables ($host, $uri,
       # $remote_addr, ...) are not substituted away.
       - NGINX_ENVSUBST_FILTER=^DOMAIN$$
+    # nginx runs unprivileged, on 8080 and 8443 inside the container.
     ports:
-      - "80:80"
-      - "443:443"
+      - "80:8080"
+      - "443:8443"
     volumes:
       - /etc/letsencrypt:/etc/letsencrypt:ro
+    # The host group that may read the TLS key (see README, "Production"). Unset,
+    # it is the container's own group, which changes nothing.
+    group_add:
+      - "${TLS_GID:-101}"
     networks:
       - frontend_net
     depends_on:
       gateway:
         condition: service_healthy
-    healthcheck:
-      # 127.0.0.1, not localhost: the base image's IPv6 entrypoint script runs
-      # before the template is rendered, so its `listen [::]:80` is overwritten
-      # and nginx ends up IPv4-only. localhost resolves to ::1 first and the
-      # probe would fail against a perfectly healthy container.
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/nginx-health"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
     logging:
       driver: json-file
       options:

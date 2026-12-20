@@ -3,12 +3,21 @@ import { defineConfig } from 'eslint/config'
 import react from 'eslint-plugin-react'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
+import security from 'eslint-plugin-security'
 import tseslint from 'typescript-eslint'
 
 export default defineConfig(
   { ignores: ['dist/**', 'coverage/**', 'node_modules/**', 'playwright-report/**', 'test-results/**'] },
 
   js.configs.recommended,
+  security.configs.recommended,
+  {
+    rules: {
+      // It flags every obj[key], blind to types. Here strict TypeScript limits each
+      // key to a known union or a number, and URL input is parsed by Zod first.
+      'security/detect-object-injection': 'off',
+    },
+  },
   // Type-aware: catches `any` leaking in from untyped values, unhandled
   // promises, and async functions passed where a void callback is expected.
   tseslint.configs.recommendedTypeChecked,
@@ -38,6 +47,9 @@ export default defineConfig(
 
       // TypeScript checks props; runtime prop-types would only repeat it.
       'react/prop-types': 'off',
+
+      // Raw HTML bypasses React's escaping; model output and API text render as text.
+      'react/no-danger': 'error',
 
       // JSX event handlers may be async; React ignores the returned promise.
       '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: { attributes: false } }],

@@ -183,7 +183,41 @@ start with the domain you supply.
    sudo certbot certonly --standalone -d ezychart.example.com
    ```
 
-3. Start without the dev override:
+3. Let nginx read the key. nginx runs as an unprivileged user, and certbot
+   writes the key readable by root only, so give a dedicated group read access
+   and put the container in it. **Do this before deploying**: without it nginx
+   cannot load the certificate and the frontend container exits.
+
+   ```bash
+   sudo groupadd --system ezychart-tls
+   getent group ezychart-tls | cut -d: -f3
+   ```
+
+   Put that number in the root `.env` as `TLS_GID=<number>`. Then save this as
+   `/etc/letsencrypt/renewal-hooks/deploy/ezychart-tls.sh` (certbot runs it after
+   each renewal, which writes new root-only keys), with your domain filled in:
+
+   ```sh
+   #!/bin/sh
+   set -eu
+   DOMAIN=ezychart.example.com
+   # The parent folders: traverse only, so the group cannot list other domains.
+   chgrp ezychart-tls /etc/letsencrypt/live /etc/letsencrypt/archive
+   chmod 710 /etc/letsencrypt/live /etc/letsencrypt/archive
+   chgrp -R ezychart-tls "/etc/letsencrypt/live/$DOMAIN" "/etc/letsencrypt/archive/$DOMAIN"
+   chmod -R g+rX "/etc/letsencrypt/live/$DOMAIN" "/etc/letsencrypt/archive/$DOMAIN"
+   # Load the renewed certificate; the container name follows the project folder.
+   docker exec ezychart-frontend-1 nginx -s reload 2>/dev/null || true
+   ```
+
+   Make it executable and run it once now:
+
+   ```bash
+   sudo chmod 755 /etc/letsencrypt/renewal-hooks/deploy/ezychart-tls.sh
+   sudo /etc/letsencrypt/renewal-hooks/deploy/ezychart-tls.sh
+   ```
+
+4. Start without the dev override:
 
    ```bash
    docker compose -f docker-compose.yml up --build -d
@@ -306,12 +340,32 @@ coverage improves.
 | Suite | Current | Floor | Configured in |
 |-------|---------|-------|---------------|
 | Backend | 92% | 90% | `src/backend/pyproject.toml` |
-| Frontend | 80% | 78 / 70 / 75 / 83 (stmt/branch/func/line) | `src/frontend/vite.config.ts` |
+| Frontend | 82% | 80 / 71 / 81 / 87 (stmt/branch/func/line) | `src/frontend/vite.config.ts` |
 
 Coverage runs on every invocation of `pytest` and `npm test`, so local runs
 report the same figure CI does. Test files are excluded from the measurement and
 the frontend counts *all* sources — a component with no test at all is scored as
 zero rather than omitted.
+
+### Security checks in CI
+
+Alongside the suites, CI fails the build on any finding from:
+
+| Check | Covers |
+|-------|--------|
+| Semgrep `p/owasp-top-ten` | Code, Dockerfiles and config in every language here |
+| gitleaks | Secrets anywhere in the git history (the pre-commit hook stops new ones) |
+| trivy `config` | Dockerfile and compose misconfigurations |
+| zizmor | Workflow weaknesses: unpinned actions, template injection, token scopes |
+| golangci-lint with gosec, govulncheck | Go code and its dependencies |
+| ruff `S`, pip-audit | Python code and the locked production dependencies |
+| ESLint security rules, `react/no-danger`, `npm audit` | Frontend code and dependencies |
+
+Actions are pinned to commit SHAs and base images to digests, and every workflow
+token is read-only. Dependabot proposes updates for all of them, plus npm, uv and
+Go modules, once a release is a week old; uv applies the same week-long cooldown
+when it resolves (`exclude-newer` in `pyproject.toml`). Every container runs as a
+non-root user.
 
 ### Backend (Python / pytest)
 

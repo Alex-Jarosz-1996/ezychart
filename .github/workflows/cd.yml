@@ -1,7 +1,9 @@
 name: CD
 
 on:
-  workflow_run:
+  # workflow_run runs with this repository's secrets whatever started CI, so the
+  # job below deploys only CI runs of a push to this repository's main.
+  workflow_run: # zizmor: ignore[dangerous-triggers] guarded by the job's `if`
     workflows: [CI]
     types: [completed]
     branches: [main]
@@ -13,13 +15,19 @@ concurrency:
   group: production-deploy
   cancel-in-progress: false
 
+# The deploy only runs a command over SSH; it needs no GitHub token scopes.
+permissions: {}
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    # Deploy only a green CI run from main.
+    # A fork's pull request from a branch named main also has head_branch main;
+    # the event and repository checks shut that out.
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'main'
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
 
     # Gives the deploy its own scoped secrets and a place to attach protection
     # rules (required reviewers, wait timers) without touching this file.
@@ -27,18 +35,24 @@ jobs:
       name: production
 
     steps:
-      - name: Deploy ${{ github.event.workflow_run.head_sha }}
-        uses: appleboy/ssh-action@v1.0.3
+      - name: Deploy
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          # Passed as a variable rather than written into the script, so no
+          # event field is ever interpreted as shell.
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
-          # Without this the remote shell keeps going after a failed command and
-          # the step's status comes from whatever ran last — which is how a
-          # failed deploy ends up reported as a successful one.
-          script_stop: true
+          # The server's SSH host key fingerprint (SHA256). Empty, the host key
+          # is not checked; set the secret to rule out a man in the middle.
+          fingerprint: ${{ secrets.DEPLOY_HOST_FINGERPRINT }}
+          envs: HEAD_SHA
           # Images are built on the host; the default 10m is not always enough.
           command_timeout: 20m
+          # set -e stops at the first failed command; without it the step's status
+          # comes from whatever ran last, and a failed deploy reports success.
           script: |
             set -Eeuo pipefail
             cd ~/ezychart
@@ -47,6 +61,6 @@ jobs:
             # Run the deploy script from the commit being deployed, copied out
             # of the working tree first so the git reset inside it cannot pull
             # the script out from under bash mid-execution.
-            git show ${{ github.event.workflow_run.head_sha }}:scripts/deploy.sh > /tmp/ezychart-deploy.sh
+            git show "$HEAD_SHA:scripts/deploy.sh" > /tmp/ezychart-deploy.sh
             chmod +x /tmp/ezychart-deploy.sh
-            /tmp/ezychart-deploy.sh ${{ github.event.workflow_run.head_sha }}
+            /tmp/ezychart-deploy.sh "$HEAD_SHA"
