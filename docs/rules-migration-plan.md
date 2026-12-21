@@ -4,7 +4,8 @@ Applies `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md` (backend, frontend, go,
 react, testing, security) to EzyChart, **including the "new project" migrations**, without
 changing what the app does for its user.
 
-Status: Phases 0–7 done on branch `rules-migration`. Next: Phase 8 (full verification).
+Status: Phases 0–8 done on branch `rules-migration`. Before merging: a CI run (it runs only on
+pull requests into `main`) and the open decisions at the end of Phase 8.
 
 ## Decisions (agreed 2026-12-17)
 
@@ -509,3 +510,59 @@ Found, not changed (pre-existing):
 - Run the whole Playwright suite against `docker compose up` with the real `.env` (uses some API quota).
 - Do a manual walkthrough of every tab.
 - AI chat is excluded until its retired `OPENROUTER_MODEL` is replaced.
+
+**Done (2026-12-21, at `14dcfd1` plus the fix below):**
+- Every CI job's command run locally:
+  - all ten pre-commit hooks pass on every file;
+  - backend 144 tests, 92.5% coverage;
+  - frontend 206 tests in 21 files, coverage 82.0 / 73.0 / 83.6 / 89.6 against the floor
+    80 / 71 / 81 / 87, build OK;
+  - `npm audit` and pip-audit clean; govulncheck and golangci-lint clean on both Go services;
+  - Semgrep, gitleaks, trivy and zizmor clean.
+- The stack started from the real `.env`, every container healthy. Playwright 25/25.
+- A scripted walkthrough of every tab, driven by clicks the way a user would, with a
+  screenshot of each step reviewed by eye:
+  - **Ticker:** quote and every metrics group for AAPL. An unknown ticker shows "Failed to
+    fetch quote data".
+  - **Compare:** AAPL and MSFT side by side.
+  - **Chart:** EOD line at 1y, then every indicator together (SMA 20, SMA 50, RSI, MACD,
+    VMACD); then candlestick, intraday by the hour, and refresh.
+  - **Options:** the AAPL chain, then filtered to the $200 strike.
+  - **Backtest:** an SMA crossover for AAPL (10 trades, winners and losers marked
+    differently). An out-of-range value is refused next to its field.
+  - **Across tabs:** each tab reopens its last URL. The light theme, the 404 page and
+    logging out all work.
+- No console errors other than the ones listed below as expected.
+
+**Fixed:**
+- The 404 page's "Back to EzyChart" link had no colour of its own. The browser default blue
+  on the dark background fails WCAG AA contrast. It now uses `--accent`: 7.4:1 on dark and
+  4.7:1 on light, measured in the browser. The page is new in Phase 6.
+
+**Expected, not defects:**
+- A 401 from `/api/auth/session` before login: that request is how the app checks for a
+  session.
+- An unknown ticker gives a 502. Finnhub answers 403 for symbols it doesn't know, and the
+  backend reports any provider failure as 502, as `main` does.
+- On screen, the research button shows an empty box instead of 💬. Headless Chromium has
+  no emoji font; the character is unchanged from `main`.
+
+**Found, not changed (all the same on `main`):**
+- Chart "1y" shows the latest 365 *trading days*, about 17 months, and likewise for the other
+  ranges: the backend slices by row count, not by date.
+- Intraday date labels are rotated and clipped at the bottom of the chart (30 px axis height).
+- Recharts logs "The width(-1) and height(-1) of chart should be greater than 0" each time a
+  chart mounts, before its container is measured. Setting `initialDimension` would silence it.
+- Leaving the Chart tab resets the indicators and the search box (range and mode now survive,
+  in the URL).
+
+**Not verified:**
+- AI chat: excluded until `OPENROUTER_MODEL` names a live model.
+- CI on GitHub: no run until a pull request into `main` exists.
+- The production TLS setup on the real host. It was proven locally in Phase 7.
+
+**Open decisions for the user:**
+- TradingView attribution (Phase 6, Found).
+- The optional `DEPLOY_HOST_FINGERPRINT` secret (Phase 7).
+- A model for `OPENROUTER_MODEL`.
+- Whether to fix any item under "Found, not changed".
