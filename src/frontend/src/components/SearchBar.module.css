@@ -26,12 +26,12 @@
   background: var(--btn-primary);
   border: none;
   border-radius: var(--radius-md);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 15px;
   cursor: pointer;
   font-weight: 600;
 }
 
 .button:hover {
-  background: #2563eb;
+  background: var(--btn-primary-hover);
 }

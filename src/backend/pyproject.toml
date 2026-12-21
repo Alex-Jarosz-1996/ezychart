@@ -1,22 +1,97 @@
+[project]
+name = "ezychart-backend"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi==0.136.1",
+    "uvicorn[standard]==0.46.0",
+    "finnhub-python==2.4.20",
+    "pydantic==2.13.4",
+    "pydantic-settings==2.14.2",
+    "PyJWT==2.15.1",
+    "python-dotenv==1.2.4",
+    "slowapi==0.1.9",
+    "httpx==0.28.1",
+    "massive==2.6.0",
+    "fastmcp==3.4.10",
+    "redis[hiredis]==8.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff==0.11.7",
+    "pre-commit==4.2.0",
+    "mypy==1.15.0",
+    "pip-audit",
+    "pytest==9.0.3",
+    "pytest-cov==7.1.0",
+    "pytest-mock==3.15.1",
+    "respx==0.23.1",
+    "types-requests",
+    "fakeredis>=2.41.0",
+]
+
+[tool.uv]
+package = false
+# Resolve only releases at least a week old, past the window in which most
+# compromised packages are caught and pulled.
+exclude-newer = "7 days"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "S",   # flake8-bandit (security)
+    "RUF", # ruff-specific
+]
+ignore = [
+    "B008", # Depends() in argument defaults is the standard FastAPI pattern
+    "E501", # ruff-format handles line length; long strings can't be auto-wrapped
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests assert, and use fixed fake credentials.
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# Vendor SDKs that ship without type information.
+module = ["finnhub.*", "slowapi.*", "massive.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Tests stay type-checked, but fixtures, helpers and test functions need no
+# annotations.
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 # Coverage runs on every invocation so a developer sees the same number CI does.
-# The threshold itself lives in [tool.coverage.report] below.
 addopts = "--cov --cov-report=term-missing"
 
 [tool.coverage.run]
-source = ["."]
+source = ["app"]
 branch = true
-omit = [
-    "tests/*",
-    "venv/*",
-]
 
 [tool.coverage.report]
 # Ratchet, not an aspiration: set just below the current real figure so the
 # build fails when coverage regresses, without demanding new tests up front.
-# Raise it as the weak spots (ai_service, mcp_service, options_service) improve.
-fail_under = 80
+fail_under = 92
 show_missing = true
 exclude_lines = [
     "pragma: no cover",

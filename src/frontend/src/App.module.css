@@ -76,6 +76,8 @@
 }
 
 .tab {
+  display: inline-block;
+  text-decoration: none;
   padding: 10px 20px;
   border: none;
   background: none;
@@ -101,27 +103,4 @@
 
 .tabContent {
   animation: fadeIn 0.15s ease;
-}
-
-.error {
-  padding: 12px 16px;
-  background: var(--error-bg);
-  border: 1px solid var(--error-border);
-  border-radius: 8px;
-  color: var(--error-text);
-  margin-bottom: 20px;
-  font-size: 14px;
-}
-
-.loading {
-  color: var(--text-muted);
-  font-size: 14px;
-  margin-bottom: 20px;
-}
-
-.empty {
-  color: var(--text-muted);
-  font-size: 14px;
-  margin-top: 40px;
-  text-align: center;
 }

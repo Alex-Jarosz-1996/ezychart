@@ -1,6 +1,8 @@
 .env
 .env.*
-backtest
-tests
+/backtest
+**/*_test.go
+**/testdata
+.golangci.yml
 .git
 *.md

@@ -6,15 +6,24 @@ on:
   pull_request:
     branches: [main]
 
+# Jobs only read the repository; none needs a write token.
+permissions:
+  contents: read
+
+# Actions are pinned to a commit, so a moved tag cannot change what runs here.
+# Dependabot (github-actions) proposes updates.
+
 jobs:
   test-frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '20'
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/frontend/.nvmrc
           cache: npm
           cache-dependency-path: src/frontend/package-lock.json
 
@@ -27,77 +36,252 @@ jobs:
       - run: npm run lint
         working-directory: src/frontend
 
+      - run: npm run typecheck
+        working-directory: src/frontend
+
       - run: npm test
         working-directory: src/frontend
 
   test-backend:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/backend
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: src/backend/requirements-dev.txt
+          persist-credentials: false
 
-      - run: pip install -r requirements-dev.txt pip-audit
-        working-directory: src/backend
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.15'
+          enable-cache: true
+          cache-dependency-glob: src/backend/uv.lock
 
-      - run: pip-audit -r requirements.txt
-        working-directory: src/backend
+      - run: uv sync --locked
 
-      - run: ruff check .
-        working-directory: src/backend
+      # Audit exactly what ships: the locked production dependencies, by hash.
+      - run: |
+          uv export --frozen --no-dev --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+          uv run pip-audit -r "$RUNNER_TEMP/requirements.txt" --require-hashes --disable-pip
 
-      - run: ruff format --check .
-        working-directory: src/backend
+      - run: uv run ruff check .
 
-      - run: mypy .
-        working-directory: src/backend
+      - run: uv run ruff format --check .
 
-      - run: pytest
-        working-directory: src/backend
+      - run: uv run mypy .
+
+      - run: uv run pytest
 
   test-gateway:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/gateway/go.mod
           cache-dependency-path: src/gateway/go.sum
 
-      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
       - run: govulncheck ./...
         working-directory: src/gateway
 
-      - run: go test ./...
+      # Includes gosec (see .golangci.yml).
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0
+          working-directory: src/gateway
+
+      - run: go test -race ./...
         working-directory: src/gateway
 
   test-backtest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/backtest/go.mod
           cache-dependency-path: src/backtest/go.sum
 
-      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
       - run: govulncheck ./...
         working-directory: src/backtest
 
-      - run: go test ./...
+      # Includes gosec (see .golangci.yml).
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0
+          working-directory: src/backtest
+
+      - run: go test -race ./...
         working-directory: src/backtest
+
+  # Static analysis for the OWASP Top 10 across every language in the repo.
+  semgrep:
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: semgrep scan --config p/owasp-top-ten --error --metrics off
+
+  # The pre-commit hook stops new secrets; this also covers commits made
+  # without it, across the whole history.
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - run: >-
+          docker run --rm -v "$PWD:/repo" -w /repo
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git --redact --no-banner .
+
+  # Misconfigurations in the Dockerfiles and compose files.
+  trivy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: >-
+          docker run --rm -v "$PWD:/repo" -w /repo
+          aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+          config --exit-code 1 .
+
+  # Weaknesses in these workflows: unpinned actions, template injection,
+  # persisted credentials, excessive permissions.
+  zizmor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.15'
+
+      - run: uvx zizmor@1.33.1 --offline .github/workflows
 
   build-docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - run: docker compose build
+
+  e2e:
+    runs-on: ubuntu-latest
+    # Runs last: it exercises the whole stack, so a failure here after the unit
+    # suites pass points at the wiring between services rather than any one of
+    # them.
+    needs: [test-frontend, test-backend, test-gateway, test-backtest]
+
+    steps:
+      # The stack reads its configuration from files that are deliberately not
+      # in the repository. Without those secrets the backend refuses to start,
+      # so rather than fail the build — and with it the deploy — the job reports
+      # why and stops. Adding the secrets enables it with no workflow change.
+      - name: Check whether E2E secrets are configured
+        id: guard
+        env:
+          APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
+        run: |
+          if [ -n "$APP_PASSWORD" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=End-to-end tests skipped::Repository secrets are not configured. Add APP_PASSWORD, JWT_SECRET, FINNHUB_API_KEY, MASSIVE_API_KEY, FMP_API_KEY, STOCKDATA_API_KEY and REDIS_PASSWORD to run these tests in CI. They can be run locally with 'npm run e2e'."
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.guard.outputs.configured == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.guard.outputs.configured == 'true'
+        with:
+          node-version-file: src/frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+
+      - name: Write environment files
+        if: steps.guard.outputs.configured == 'true'
+        env:
+          APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
+          FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
+          STOCKDATA_API_KEY: ${{ secrets.STOCKDATA_API_KEY }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+        run: |
+          cat > .env <<ENVEOF
+          REDIS_PASSWORD=$REDIS_PASSWORD
+          ENVEOF
+          cat > src/backend/.env <<ENVEOF
+          APP_PASSWORD=$APP_PASSWORD
+          JWT_SECRET=$JWT_SECRET
+          FINNHUB_API_KEY=$FINNHUB_API_KEY
+          MASSIVE_API_KEY=$MASSIVE_API_KEY
+          FMP_API_KEY=$FMP_API_KEY
+          STOCKDATA_API_KEY=$STOCKDATA_API_KEY
+          ENVEOF
+
+      - name: Install dependencies
+        if: steps.guard.outputs.configured == 'true'
+        run: npm ci
+        working-directory: src/frontend
+
+      - name: Install Playwright browser
+        if: steps.guard.outputs.configured == 'true'
+        run: npx playwright install --with-deps chromium
+        working-directory: src/frontend
+
+      # --wait blocks until every container reports healthy, so the suite never
+      # races the backend's startup.
+      - name: Start the stack
+        if: steps.guard.outputs.configured == 'true'
+        run: docker compose up -d --build --wait
+
+      - name: Run end-to-end tests
+        if: steps.guard.outputs.configured == 'true'
+        run: npm run e2e
+        working-directory: src/frontend
+        env:
+          E2E_PASSWORD: ${{ secrets.APP_PASSWORD }}
+
+      - name: Container logs on failure
+        if: failure() && steps.guard.outputs.configured == 'true'
+        run: docker compose logs --tail 100
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && steps.guard.outputs.configured == 'true'
+        with:
+          name: playwright-report
+          path: src/frontend/playwright-report/
+          retention-days: 7
+
+      - name: Stop the stack
+        if: always() && steps.guard.outputs.configured == 'true'
+        run: docker compose down -v

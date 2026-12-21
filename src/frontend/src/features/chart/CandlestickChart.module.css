@@ -1,0 +1,24 @@
+.chart {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.tooltip {
+  position: absolute;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  line-height: 1.6;
+  pointer-events: none;
+  z-index: 10;
+  min-width: 130px;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+
+.time {
+  margin-bottom: 2px;
+  color: var(--text-secondary);
+}
