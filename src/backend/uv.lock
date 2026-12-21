@@ -455,7 +455,7 @@ requires-dist = [
     { name = "fastmcp", specifier = "==3.4.10" },
     { name = "finnhub-python", specifier = "==2.4.20" },
     { name = "httpx", specifier = "==0.28.1" },
-    { name = "massive", specifier = "==2.6.0" },
+    { name = "massive", specifier = "==2.14.0" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "pydantic-settings", specifier = "==2.14.2" },
     { name = "pyjwt", specifier = "==2.15.1" },
@@ -879,16 +879,16 @@ wheels = [
 
 [[package]]
 name = "massive"
-version = "2.6.0"
+version = "2.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
     { name = "urllib3" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/90/64/e2d0d866248cc7613d3c34419250385563baf939f14405bfbae30d884fac/massive-2.6.0.tar.gz", hash = "sha256:b59885eb015937d60e8009f6d9bd936db2ab7a9d36ae00651f62190897f3043f", size = 50892, upload-time = "2026-04-28T18:24:12.876Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ed/a6/4f24ea7a721d3e754533b822b91d3e1c9508631e314a1e471c397dccc9fe/massive-2.14.0.tar.gz", hash = "sha256:cf2ecb967f52ea1e4ea861d7d094d93cc29911121d21af62e4da9422f890773e", size = 57990, upload-time = "2026-12-09T17:46:20.073Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7f/2b/7bb7d11e579d973d55a4c90deefe0f18a586d5f597e81cd51d0e7adaa861/massive-2.6.0-py3-none-any.whl", hash = "sha256:32735aa64d789ae97177c66eae959d27078e4d1447b3c57e53a683293093e42d", size = 68667, upload-time = "2026-04-28T18:24:14.065Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/59/55c7af536223abbc0052f2b69e6ecab73cc5e277145a3bd15e768192b324/massive-2.14.0-py3-none-any.whl", hash = "sha256:0c94026a7e47d3bb241c36ab3cd4f24786ead38e23eb1b04bacf6c96b06e10dd", size = 76293, upload-time = "2026-12-09T17:46:20.916Z" },
 ]
 
 [[package]]
