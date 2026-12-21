@@ -14,7 +14,7 @@ dependencies = [
     "httpx==0.28.1",
     "massive==2.6.0",
     "fastmcp==3.4.10",
-    "redis[hiredis]==8.0.0",
+    "redis[hiredis]==8.2.0",
 ]
 
 [dependency-groups]
