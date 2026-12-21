@@ -11,7 +11,7 @@ export function TickerPage() {
 
   return (
     <>
-      <SearchBar onSearch={(next) => void navigate({ to: '/ticker/{-$symbol}', params: { symbol: next } })} />
+      <SearchBar defaultValue={symbol} onSearch={(next) => void navigate({ to: '/ticker/{-$symbol}', params: { symbol: next } })} />
       {symbol
         ? <QuoteView symbol={symbol.toUpperCase()} />
         : <EmptyNotice>Search for a ticker to get started.</EmptyNotice>}

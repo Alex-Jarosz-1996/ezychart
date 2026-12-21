@@ -109,8 +109,10 @@ describe('URL state', () => {
   it('starts a newly searched options symbol without the previous strike', async () => {
     const requests = recordRequests('/api/options/:symbol')
     const { user } = renderApp('/options/AAPL?strike=150')
+    const search = await screen.findByPlaceholderText(/ticker symbol/i)
 
-    await user.type(await screen.findByPlaceholderText(/ticker symbol/i), 'MSFT')
+    await user.clear(search)
+    await user.type(search, 'MSFT')
     await user.click(screen.getByRole('button', { name: 'Search' }))
 
     await waitFor(() => expect(requests.at(-1)?.pathname).toBe('/api/options/MSFT'))
@@ -128,6 +130,36 @@ describe('URL state', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/chart/AAPL'))
     expect(router.state.location.search).toMatchObject({ range: '6m' })
   })
+
+  it('opens a deep-linked chart with its indicators, ignoring unknown ones', async () => {
+    renderApp('/chart/AAPL?indicators=rsi,bogus,sma20')
+
+    expect(await screen.findByRole('button', { name: 'RSI' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'SMA 20' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'MACD' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('keeps the chosen indicators after leaving the chart tab and coming back', async () => {
+    const { router, user } = renderApp('/chart/AAPL')
+    await user.click(await screen.findByRole('button', { name: 'MACD' }))
+    await user.click(screen.getByRole('button', { name: 'SMA 50' }))
+
+    await user.click(screen.getByRole('link', { name: 'Ticker' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/ticker'))
+    await user.click(screen.getByRole('link', { name: 'Chart' }))
+
+    expect(await screen.findByRole('button', { name: 'MACD' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'SMA 50' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it.each(['/ticker/AAPL', '/chart/AAPL', '/options/AAPL'])(
+    'shows the current symbol in the search box on %s',
+    async (url) => {
+      renderApp(url)
+
+      expect(await screen.findByRole('textbox', { name: 'Ticker symbol' })).toHaveValue('AAPL')
+    },
+  )
 
   it.each([
     ['/chart', 'Search for a ticker to view its chart.'],

@@ -4,8 +4,8 @@ from typing import Any
 import httpx
 import pytest
 
-from app.services.ai import OPENROUTER_URL, AiService
-from tests.conftest import TEST_MODEL, FakeTools
+from app.services.ai import OPENROUTER_URL, AiService, ChatEvent
+from tests.conftest import TEST_MODEL, FakeModels, FakeTools
 from tests.openrouter import reply, sse_stream, tool_call_reply
 
 pytestmark = pytest.mark.anyio
@@ -14,11 +14,19 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture
 async def ai_service(fake_tools):
     async with httpx.AsyncClient() as http:
-        yield AiService(http, TEST_MODEL, fake_tools)
+        yield AiService(http, FakeModels([TEST_MODEL]), fake_tools)
+
+
+async def _events(service: AiService) -> list[ChatEvent]:
+    return [event async for event in service.chat_stream("question", [])]
 
 
 async def _chat(service: AiService) -> str:
-    return "".join([chunk async for chunk in service.chat_stream("question", [])])
+    return "".join(event.payload().get("token", "") for event in await _events(service))
+
+
+def _models_used(events: list[ChatEvent]) -> list[str]:
+    return [e.payload()["model"] for e in events if "model" in e.payload()]
 
 
 def _tool_message(request: httpx.Request) -> dict[str, Any]:
@@ -90,3 +98,39 @@ async def test_every_request_caps_completion_tokens(respx_mock, ai_service):
     await _chat(ai_service)
 
     assert json.loads(route.calls.last.request.content)["max_tokens"] > 0
+
+
+async def test_requests_offer_the_candidate_models_as_fallbacks(respx_mock, fake_tools):
+    route = respx_mock.post(OPENROUTER_URL).mock(return_value=reply("ok"))
+    candidates = ["first/model:free", "second/model:free"]
+
+    async with httpx.AsyncClient() as http:
+        await _chat(AiService(http, FakeModels(candidates), fake_tools))
+
+    body = json.loads(route.calls.last.request.content)
+    assert body["models"] == candidates
+    assert "model" not in body
+
+
+async def test_reports_the_model_that_answered_directly(respx_mock, ai_service):
+    respx_mock.post(OPENROUTER_URL).mock(
+        return_value=reply("ok", model="answering/model:free")
+    )
+
+    events = await _events(ai_service)
+
+    assert _models_used(events) == ["answering/model:free"]
+
+
+async def test_reports_the_model_that_streamed_the_answer_once(respx_mock, ai_service):
+    respx_mock.post(OPENROUTER_URL).mock(
+        side_effect=[
+            tool_call_reply("quote", '{"symbol": "AAPL"}'),
+            reply("discarded"),
+            sse_stream("an", "swer", model="streaming/model:free"),
+        ]
+    )
+
+    events = await _events(ai_service)
+
+    assert _models_used(events) == ["streaming/model:free"]

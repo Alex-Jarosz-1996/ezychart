@@ -21,6 +21,7 @@ from app.services.charts import ChartService
 from app.services.container import Services
 from app.services.finnhub import FinnhubService
 from app.services.fmp_tools import FmpTools
+from app.services.model_catalog import FreeModelCatalog
 from app.services.options import OptionsService
 from app.utils.logging import configure_logging
 
@@ -69,7 +70,11 @@ async def build_services(settings: Settings) -> AsyncIterator[Services]:
                 chart_http, settings.fmp_api_key, settings.stockdata_api_key
             ),
             options=OptionsService(RESTClient(settings.massive_api_key)),
-            ai=AiService(openrouter_http, settings.openrouter_model, fmp_tools),
+            ai=AiService(
+                openrouter_http,
+                FreeModelCatalog(openrouter_http, settings.openrouter_model),
+                fmp_tools,
+            ),
         )
 
 

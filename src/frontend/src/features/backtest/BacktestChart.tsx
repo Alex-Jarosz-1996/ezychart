@@ -21,6 +21,7 @@ import {
   formatWholeDollars,
   niceScale,
 } from '../../utils/chartUtils'
+import { INITIAL_CHART_SIZE } from '../../constants/chart'
 import { formatIsoDate, parseIsoDate } from '../../utils/format'
 import styles from './BacktestChart.module.css'
 
@@ -126,7 +127,7 @@ export function BacktestChart({ priceData, results }: Props) {
           </span>
         ))}
       </div>
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height="100%" initialDimension={INITIAL_CHART_SIZE}>
         <ComposedChart data={chartData} margin={CHART_MARGIN}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
           <XAxis

@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -42,9 +43,16 @@ def _ohlcv(date: str, bar: Row) -> OHLCVPoint:
 
 
 def _oldest_first_within_range[P: (EODPoint, OHLCVPoint)](
-    newest_first: list[P], rng: ChartRange
+    points: list[P], rng: ChartRange
 ) -> list[P]:
-    return sorted(newest_first[: _RANGE_TO_DAYS[rng]], key=lambda point: point.date)
+    """Points within the range's calendar days, counted back from the newest point
+    rather than today, so weekends and holidays don't shorten the window."""
+    oldest_first = sorted(points, key=lambda point: point.date)
+    days = _RANGE_TO_DAYS[rng]
+    if days is None or not oldest_first:
+        return oldest_first
+    cutoff = date.fromisoformat(oldest_first[-1].date) - timedelta(days=days)
+    return [p for p in oldest_first if date.fromisoformat(p.date) > cutoff]
 
 
 class ChartService:

@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { ApiError, post } from './client'
 import type { ChatTurn } from './schemas'
 
@@ -5,26 +6,27 @@ const STREAM_FAILED = 'Request failed'
 const SSE_DATA_PREFIX = 'data: '
 const SSE_DONE = '[DONE]'
 
-interface StreamEvent {
+// Part of the reply: some text, or the name of the model writing it.
+export interface ChatUpdate {
   token?: string
-  error?: string
+  model?: string
 }
 
-function parseEvent(data: string): StreamEvent | null {
-  let parsed: unknown
+const streamEventSchema = z.object({
+  token: z.string().optional(),
+  model: z.string().optional(),
+  error: z.string().optional(),
+})
+
+function parseEvent(data: string) {
   try {
-    parsed = JSON.parse(data)
+    return streamEventSchema.safeParse(JSON.parse(data)).data ?? null
   } catch {
     return null
   }
-  if (typeof parsed !== 'object' || parsed === null) return null
-  return {
-    token: 'token' in parsed && typeof parsed.token === 'string' ? parsed.token : undefined,
-    error: 'error' in parsed && typeof parsed.error === 'string' ? parsed.error : undefined,
-  }
 }
 
-export async function* streamChatMessage(message: string, history: ChatTurn[]) {
+export async function* streamChatMessage(message: string, history: ChatTurn[]): AsyncGenerator<ChatUpdate> {
   const res = await post('/chat', { message, history })
   if (!res.body) throw new ApiError(STREAM_FAILED, res.status)
   const reader = res.body.getReader()
@@ -43,7 +45,8 @@ export async function* streamChatMessage(message: string, history: ChatTurn[]) {
       if (data === SSE_DONE) return
       const event = parseEvent(data)
       if (event?.error) throw new Error(event.error)
-      if (event?.token) yield event.token
+      if (event?.token) yield { token: event.token }
+      if (event?.model) yield { model: event.model }
     }
   }
 }

@@ -89,7 +89,11 @@ Buy & Hold +26.1%   —       —
 
 ### AI Research (chat panel)
 
-A floating chat panel powered by Claude via OpenRouter. Maintains a per-session conversation history (up to 20 messages). Useful for interpreting metrics, understanding financials, or asking general research questions. Streamed token-by-token over SSE.
+A floating chat panel answered by OpenRouter's free models. Maintains a per-session conversation history (up to 20 messages). Useful for interpreting metrics, understanding financials, or asking general research questions. Streamed token-by-token over SSE, with the model that answered named under each reply.
+
+No model is hard-coded. Every six hours the backend reads OpenRouter's public model list and keeps the free (`:free`) models that support everything the chat sends (tool calls and `max_tokens`) and aren't scheduled for removal, ranked by context length and then by release date. Each chat sends the top three as a fallback list, so a model that is rate-limited or retired is skipped. `OPENROUTER_MODEL` optionally pins one model to go first; a pinned model that has left the catalogue is ignored, with a warning in the log.
+
+Free models are limited per OpenRouter account: 50 requests a day until $10 of credits has ever been bought, then 1,000 a day (free models don't spend the credits). One question can take several requests when the model looks up data.
 
 ---
 
@@ -112,7 +116,7 @@ MASSIVE_API_KEY=your_key       # intraday data
 
 # AI chat
 OPENROUTER_API_KEY=your_key
-OPENROUTER_MODEL=anthropic/claude-3-5-haiku  # or any OpenRouter model ID
+OPENROUTER_MODEL=                # optional: a model ID to try first; free models are found automatically
 
 # Redis (set by docker-compose; override for local dev)
 REDIS_URL=redis://localhost:6379
@@ -339,8 +343,8 @@ coverage improves.
 
 | Suite | Current | Floor | Configured in |
 |-------|---------|-------|---------------|
-| Backend | 92% | 90% | `src/backend/pyproject.toml` |
-| Frontend | 82% | 80 / 71 / 81 / 87 (stmt/branch/func/line) | `src/frontend/vite.config.ts` |
+| Backend | 93% | 92% | `src/backend/pyproject.toml` |
+| Frontend | 87% | 85 / 76 / 87 / 91 (stmt/branch/func/line) | `src/frontend/vite.config.ts` |
 
 Coverage runs on every invocation of `pytest` and `npm test`, so local runs
 report the same figure CI does. Test files are excluded from the measurement and

@@ -82,6 +82,16 @@ class FakeTools:
         return self.result
 
 
+class FakeModels:
+    """Stands in for the OpenRouter model catalog with a fixed list."""
+
+    def __init__(self, models: list[str]) -> None:
+        self.models = models
+
+    async def candidates(self) -> list[str]:
+        return self.models
+
+
 def finnhub_error(status_code: int) -> FinnhubAPIException:
     response = requests.Response()
     response.status_code = status_code
@@ -139,7 +149,7 @@ def client(
                         chart_http, settings.fmp_api_key, settings.stockdata_api_key
                     ),
                     options=OptionsService(massive_client),
-                    ai=AiService(openrouter_http, TEST_MODEL, fake_tools),
+                    ai=AiService(openrouter_http, FakeModels([TEST_MODEL]), fake_tools),
                 )
 
     with TestClient(create_app(services), base_url=BASE_URL) as test_client:

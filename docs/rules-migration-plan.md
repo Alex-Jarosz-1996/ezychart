@@ -4,8 +4,9 @@ Applies `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md` (backend, frontend, go,
 react, testing, security) to EzyChart, **including the "new project" migrations**, without
 changing what the app does for its user.
 
-Status: Phases 0–8 done on branch `rules-migration`. Before merging: a CI run (it runs only on
-pull requests into `main`) and the open decisions at the end of Phase 8.
+Status: Phases 0–8 and the follow-ups after them done on branch `rules-migration`. Before
+merging: a CI run (it runs only on pull requests into `main`) and a tool-using chat answer
+verified live (see Follow-ups, Not verified).
 
 ## Decisions (agreed 2026-12-17)
 
@@ -566,3 +567,60 @@ Found, not changed (pre-existing):
 - The optional `DEPLOY_HOST_FINGERPRINT` secret (Phase 7).
 - A model for `OPENROUTER_MODEL`.
 - Whether to fix any item under "Found, not changed".
+
+### Follow-ups after Phase 8 (2026-12-21)
+
+**Decisions (the user's):**
+- Every "Found, not changed" item from Phase 8 is fixed.
+- TradingView attribution: "don't care". The logo is shown again, which is what the
+  chart library's licence asks for.
+- AI chat no longer hard-codes a model. The app finds OpenRouter's free models and falls
+  back between them, with no model picker in the UI.
+
+**Done:**
+- **Chart ranges count calendar days.** They count back from the newest data point, so 1y is
+  a year (251 trading days, live) and 1w is a week (5 trading days).
+- **Intraday date labels are no longer clipped.** The axis is taller in intraday mode, where
+  the labels are rotated.
+- **No Recharts size warning.** Each chart starts at a 1×1 size until it is measured, and the
+  console is clean live.
+- **Indicators are in the URL** (`?indicators=sma20,rsi`) and survive leaving the tab. The
+  Ticker, Chart and Options search boxes show the current symbol.
+- **Research panel:** the open/close button covered **Send** while the panel was open (the
+  same on `main`). It now rises above the input row.
+- **Free models.** `FreeModelCatalog` reads OpenRouter's public model list every six hours,
+  or five minutes after a failed read, keeping the last good list.
+  - It keeps the `:free` models that support every parameter the chat sends (`tools`,
+    `max_tokens`) and aren't marked for removal. It skips `~` aliases, which duplicate
+    another entry.
+  - Ranking is by context length, then newest. Each request sends the top three as
+    OpenRouter's `models` fallback list, which is OpenRouter's limit (checked live:
+    a fourth entry is a 400).
+  - The optional `OPENROUTER_MODEL` pin goes first, unless the catalogue shows it has been
+    retired. The configured pin had been retired, which is what broke chat originally.
+  - The panel names the model that answered.
+- Checks:
+  - backend 159 tests, 93% coverage, ruff and mypy clean;
+  - frontend 214 tests, 87% coverage, lint and typecheck clean;
+  - coverage floors raised to 92% (backend) and 85 / 76 / 87 / 91 (frontend);
+  - live: ranges, labels, indicators across tabs, search boxes, the logo, and a clean console.
+  - Live chat: one question answered and labelled with its model
+    (`prime-intellect/intellect-4:free`).
+
+**Found while verifying:**
+- **Free-model quota.** An OpenRouter account that has never bought credits gets 50
+  free-model requests a day; $10 of credits once raises that to 1,000. Today's testing used
+  the 50 up.
+- **Models that only call tools.** `scaledown/toolcall:free` can only return tool calls,
+  never an answer. Requiring `max_tokens`, which such models lack, keeps them out.
+- **Repeated tool calls.** Each tool-using question made five rounds of tool calls before
+  the final answer: six requests in all. Both tools return correct data when called directly,
+  so the repetition comes from the model. It couldn't be investigated further once the quota
+  ran out.
+- **Gateway cache.** The gateway caches EOD chart responses for 24 hours. For up to a day
+  after the deploy, cached ranges keep the old row count.
+
+**Not verified:**
+- A tool-using question (a quote, today's gainers) answered end to end by a free model. The
+  daily quota ran out first. Rerun once it resets, or after buying credits.
+

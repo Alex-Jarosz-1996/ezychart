@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 import httpx
@@ -88,6 +89,15 @@ _TOOL_ARGUMENTS: dict[str, type[BaseModel]] = {
 }
 
 
+def _request(messages: list[dict[str, Any]], models: list[str]) -> dict[str, Any]:
+    # `models` is OpenRouter's fallback list: each is tried in turn on an error.
+    return {
+        "models": models,
+        "messages": messages,
+        "max_tokens": _MAX_COMPLETION_TOKENS,
+    }
+
+
 class _FunctionCall(BaseModel):
     name: str
     arguments: str
@@ -107,39 +117,71 @@ class ToolCaller(Protocol):
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> str: ...
 
 
+class ModelSource(Protocol):
+    async def candidates(self) -> list[str]: ...
+
+
+@dataclass(frozen=True)
+class Token:
+    text: str
+
+    def payload(self) -> dict[str, str]:
+        return {"token": self.text}
+
+
+@dataclass(frozen=True)
+class ModelUsed:
+    """The model that wrote the answer, which may be any of the fallbacks."""
+
+    name: str
+
+    def payload(self) -> dict[str, str]:
+        return {"model": self.name}
+
+
+type ChatEvent = Token | ModelUsed
+
+
 class AiService:
     """Chat with an OpenRouter model that can look up market data."""
 
-    def __init__(self, http: httpx.AsyncClient, model: str, tools: ToolCaller) -> None:
+    def __init__(
+        self, http: httpx.AsyncClient, models: ModelSource, tools: ToolCaller
+    ) -> None:
         self._http = http
-        self._model = model
+        self._models = models
         self._tools = tools
 
     async def chat_stream(
         self, message: str, history: list[HistoryMessage]
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[ChatEvent]:
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": _SYSTEM_PROMPT},
             *(m.model_dump() for m in history),
             {"role": "user", "content": message},
         ]
+        models = await self._models.candidates()
         try:
-            async for chunk in self._converse(messages):
-                yield chunk
+            async for event in self._converse(messages, models):
+                yield event
         except (httpx.HTTPError, ValidationError, KeyError, IndexError) as err:
             raise UpstreamError(_FAILURE_MESSAGE) from err
 
-    async def _converse(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
+    async def _converse(
+        self, messages: list[dict[str, Any]], models: list[str]
+    ) -> AsyncIterator[ChatEvent]:
         # Resolve tool calls with non-streaming requests. Break as soon as a turn
         # produces no tool calls — that turn's text is re-requested as a stream
         # so the user sees tokens as they arrive.
         had_tool_calls = False
         for _ in range(_MAX_TOOL_ROUNDS):
-            raw_reply = await self._complete(messages, tools=_TOOLS)
+            model, raw_reply = await self._complete(messages, models)
             reply = _Reply.model_validate(raw_reply)
             if not reply.tool_calls:
                 if not had_tool_calls:
-                    yield reply.content or ""
+                    if model:
+                        yield ModelUsed(model)
+                    yield Token(reply.content or "")
                     return
                 break
 
@@ -150,22 +192,26 @@ class AiService:
             )
 
         # Tools omitted so the model writes prose rather than another call.
-        async for delta in self._stream(messages):
-            yield delta
+        async for event in self._stream(messages, models):
+            yield event
 
     async def _complete(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
-    ) -> dict[str, Any]:
+        self, messages: list[dict[str, Any]], models: list[str]
+    ) -> tuple[str | None, dict[str, Any]]:
         resp = await self._http.post(
-            OPENROUTER_URL, json=self._request(messages) | {"tools": tools}
+            OPENROUTER_URL, json=_request(messages, models) | {"tools": _TOOLS}
         )
         resp.raise_for_status()
-        reply: dict[str, Any] = resp.json()["choices"][0]["message"]
-        return reply
+        body = resp.json()
+        reply: dict[str, Any] = body["choices"][0]["message"]
+        return body.get("model"), reply
 
-    async def _stream(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
+    async def _stream(
+        self, messages: list[dict[str, Any]], models: list[str]
+    ) -> AsyncIterator[ChatEvent]:
+        model_reported = False
         async with self._http.stream(
-            "POST", OPENROUTER_URL, json=self._request(messages) | {"stream": True}
+            "POST", OPENROUTER_URL, json=_request(messages, models) | {"stream": True}
         ) as resp:
             resp.raise_for_status()
             async for line in resp.aiter_lines():
@@ -175,18 +221,15 @@ class AiService:
                 if data.strip() == _SSE_DONE:
                     return
                 try:
-                    delta = json.loads(data)["choices"][0]["delta"].get("content")
+                    chunk = json.loads(data)
+                    delta = chunk["choices"][0]["delta"].get("content")
                 except (json.JSONDecodeError, KeyError, IndexError):
                     continue
+                if not model_reported and chunk.get("model"):
+                    model_reported = True
+                    yield ModelUsed(chunk["model"])
                 if delta:
-                    yield delta
-
-    def _request(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
-        return {
-            "model": self._model,
-            "messages": messages,
-            "max_tokens": _MAX_COMPLETION_TOKENS,
-        }
+                    yield Token(delta)
 
     async def _run_tool(self, call: _ToolCall) -> dict[str, Any]:
         return {

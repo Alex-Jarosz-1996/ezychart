@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 import httpx
 import pytest
 
@@ -66,6 +68,54 @@ def test_get_eod_slices_to_requested_range(respx_mock, chart_service):
     assert len(result["data"]) == 7
     assert result["data"][0]["date"] == "2024-01-04"
     assert result["data"][-1]["date"] == "2024-01-10"
+
+
+def _weekday_rows(newest: date, count: int) -> list[dict[str, object]]:
+    """FMP-style rows, newest first, one per weekday: markets skip weekends."""
+    days = (newest - timedelta(days=offset) for offset in range(count * 2))
+    weekdays = [day for day in days if day.weekday() < 5][:count]
+    return [
+        {"symbol": "AAPL", "date": day.isoformat(), "price": 150.0, "volume": 1}
+        for day in weekdays
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rng", "expected_oldest"),
+    [
+        # Friday 2024-06-14 back 7 calendar days: Monday to Friday, five rows.
+        ("1w", "2024-06-10"),
+        ("1y", "2023-06-16"),
+    ],
+)
+def test_get_eod_range_counts_calendar_days_back_from_newest(
+    respx_mock, chart_service, rng, expected_oldest
+):
+    rows = _weekday_rows(date(2024, 6, 14), 600)
+    respx_mock.get(FMP_EOD_URL).mock(return_value=httpx.Response(200, json=rows))
+
+    data = chart_service.get_eod("AAPL", rng).model_dump()["data"]
+
+    assert data[0]["date"] == expected_oldest
+    assert data[-1]["date"] == "2024-06-14"
+
+
+def test_get_eod_candle_range_counts_calendar_days(respx_mock, chart_service):
+    rows = [
+        row | {"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0}
+        for row in _weekday_rows(date(2024, 6, 14), 30)
+    ]
+    respx_mock.get(FMP_EOD_FULL_URL).mock(return_value=httpx.Response(200, json=rows))
+
+    data = chart_service.get_eod_candle("AAPL", "1w").model_dump()["data"]
+
+    assert [row["date"] for row in data] == [
+        "2024-06-10",
+        "2024-06-11",
+        "2024-06-12",
+        "2024-06-13",
+        "2024-06-14",
+    ]
 
 
 def test_get_eod_max_range_returns_all_data(respx_mock, chart_service):

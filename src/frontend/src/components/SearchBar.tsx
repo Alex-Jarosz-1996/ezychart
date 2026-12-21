@@ -5,10 +5,11 @@ import styles from './SearchBar.module.css'
 interface Props {
   onSearch: (symbol: string) => void
   placeholder?: string
+  defaultValue?: string
 }
 
-export function SearchBar({ onSearch, placeholder = 'Enter ticker symbol...' }: Props) {
-  const [value, setValue] = useState('')
+export function SearchBar({ onSearch, placeholder = 'Enter ticker symbol...', defaultValue = '' }: Props) {
+  const [value, setValue] = useState(defaultValue)
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()

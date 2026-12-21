@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     fmp_api_key: str = ""
     stockdata_api_key: str = ""
     openrouter_api_key: str = ""
+    # A model tried before the free models found automatically.
     openrouter_model: str = ""
 
     # None means no Redis: the rate limiter falls back to in-memory storage.

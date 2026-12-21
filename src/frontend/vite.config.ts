@@ -42,10 +42,10 @@ export default defineConfig({
       // Raise them as the untested areas (App, Backtest/*, Research, api.ts)
       // gain cover.
       thresholds: {
-        statements: 80,
-        branches: 71,
-        functions: 81,
-        lines: 87,
+        statements: 85,
+        branches: 76,
+        functions: 87,
+        lines: 91,
       },
     },
   },

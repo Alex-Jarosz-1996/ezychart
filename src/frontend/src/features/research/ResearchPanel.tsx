@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useRef, useEffect, type FormEvent } from 'react'
-import { errorMessage, streamChatMessage, type ChatTurn } from '../../api'
+import { errorMessage, streamChatMessage, type ChatTurn, type ChatUpdate } from '../../api'
 import styles from './ResearchPanel.module.css'
 
 const ChatMarkdown = lazy(() => import('./ChatMarkdown').then((m) => ({ default: m.ChatMarkdown })))
@@ -9,6 +9,7 @@ interface Message {
   role: 'user' | 'ai'
   content: string
   error?: boolean
+  model?: string
 }
 
 // Recent turns sent as context; the API accepts at most 20.
@@ -19,9 +20,12 @@ const replaceLast = (messages: Message[], replacement: (last: Message) => Messag
   [...messages.slice(0, -1), replacement(messages[messages.length - 1])]
 
 // Outside the component: the React Compiler cannot yet compile for-await.
-async function readStream(message: string, history: ChatTurn[], onToken: (token: string) => void) {
-  for await (const token of streamChatMessage(message, history)) onToken(token)
+async function readStream(message: string, history: ChatTurn[], onUpdate: (update: ChatUpdate) => void) {
+  for await (const update of streamChatMessage(message, history)) onUpdate(update)
 }
+
+const applyUpdate = (message: Message, { token = '', model }: ChatUpdate): Message =>
+  ({ ...message, content: message.content + token, model: model ?? message.model })
 
 const STARTERS = [
   "What's Apple's current price and analyst consensus?",
@@ -57,8 +61,8 @@ export function ResearchPanel() {
     setLoading(true)
 
     try {
-      await readStream(msg, apiHistory, (chunk) =>
-        setHistory(h => replaceLast(h, last => ({ ...last, content: last.content + chunk }))))
+      await readStream(msg, apiHistory, (update) =>
+        setHistory(h => replaceLast(h, last => applyUpdate(last, update))))
     } catch (e: unknown) {
       const content = `Error: ${errorMessage(e)}`
       setHistory(h => replaceLast(h, (last) => ({ ...last, content, error: true })))
@@ -74,7 +78,7 @@ export function ResearchPanel() {
   return (
     <>
       <button
-        className={styles.toggleBtn}
+        className={`${styles.toggleBtn} ${open ? styles.toggleBtnOpen : ''}`}
         onClick={() => setOpen(o => !o)}
         aria-label="Toggle research panel"
       >
@@ -111,6 +115,7 @@ export function ResearchPanel() {
                     ? <Suspense fallback={msg.content}><ChatMarkdown>{msg.content}</ChatMarkdown></Suspense>
                     : msg.content
                 }
+                {msg.model && !msg.error && <div className={styles.modelNote}>Answered by {msg.model}</div>}
               </div>
             )
           })}

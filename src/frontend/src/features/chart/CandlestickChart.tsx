@@ -43,7 +43,6 @@ export function CandlestickChart({ data }: { data: OhlcRow[] }) {
       layout: {
         background: { color: 'transparent' },
         textColor: colors.text,
-        attributionLogo: false,
       },
       grid: {
         vertLines: { color: colors.grid },

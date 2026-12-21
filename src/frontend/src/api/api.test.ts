@@ -44,10 +44,10 @@ function streamResponse(chunks: string[]) {
   }
 }
 
-async function collect(stream: AsyncIterable<string>) {
-  const tokens: string[] = []
-  for await (const token of stream) tokens.push(token)
-  return tokens
+async function collect<T>(stream: AsyncIterable<T>) {
+  const items: T[] = []
+  for await (const item of stream) items.push(item)
+  return items
 }
 
 // What the client passes to fetch, as these tests read it back.
@@ -189,7 +189,15 @@ describe('streamChatMessage', () => {
       'data: [DONE]\n\ndata: {"token":"after done"}\n\n',
     ]))
 
-    await expect(collect(streamChatMessage('hi', []))).resolves.toEqual(['Hello', ' world'])
+    await expect(collect(streamChatMessage('hi', []))).resolves.toEqual([{ token: 'Hello' }, { token: ' world' }])
+  })
+
+  it('yields the model that answered', async () => {
+    fetchMock.mockResolvedValue(streamResponse([
+      'data: {"model":"some/model:free"}\n\ndata: {"token":"Hi"}\n\ndata: [DONE]\n\n',
+    ]))
+
+    await expect(collect(streamChatMessage('hi', []))).resolves.toEqual([{ model: 'some/model:free' }, { token: 'Hi' }])
   })
 
   it('throws the error sent mid-stream', async () => {

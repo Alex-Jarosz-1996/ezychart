@@ -21,6 +21,11 @@
   background: var(--btn-primary-hover);
 }
 
+/* Open, it rises above the panel's input row so it doesn't cover Send. */
+.toggleBtnOpen {
+  bottom: 84px;
+}
+
 .panel {
   position: fixed;
   top: 0;
@@ -274,4 +279,10 @@
 .sendBtn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.modelNote {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
 }

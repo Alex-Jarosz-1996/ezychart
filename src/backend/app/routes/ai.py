@@ -24,8 +24,8 @@ async def _event_stream(ai: AiService, body: ChatRequest) -> AsyncIterator[str]:
     # Headers are already sent once streaming starts, so a failure becomes an
     # error event rather than a status code. [DONE] always closes the stream.
     try:
-        async for chunk in ai.chat_stream(body.message, body.history):
-            yield _event({"token": chunk})
+        async for event in ai.chat_stream(body.message, body.history):
+            yield _event(event.payload())
     except ServiceError as err:
         logger.warning("AI chat failed: %s", err.message, exc_info=err)
         yield _event(_FAILURE_EVENT)

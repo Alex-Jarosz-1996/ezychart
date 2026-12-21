@@ -18,6 +18,7 @@ import {
   formatWholeDollars,
   niceScale,
 } from '../../utils/chartUtils'
+import { INITIAL_CHART_SIZE } from '../../constants/chart'
 import { INDICATORS, PRICE_OVERLAYS, lineProps, type IndicatorKey } from './indicatorConfig'
 import type { LabelFormatter, XAxisLayout } from './IndicatorPanels'
 import type { ChartRow } from './series'
@@ -47,7 +48,7 @@ export function PriceChart({ data, activeIndicators, xAxis, labelFormatter }: Pr
   const maxVolume = Math.max(...data.map((d) => d.volume).filter(Number.isFinite))
 
   return (
-    <ResponsiveContainer width="100%" height="100%">
+    <ResponsiveContainer width="100%" height="100%" initialDimension={INITIAL_CHART_SIZE}>
       <ComposedChart data={data} margin={CHART_MARGIN}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
         <XAxis dataKey="date" interval={0} tickLine={false} {...xAxis} />

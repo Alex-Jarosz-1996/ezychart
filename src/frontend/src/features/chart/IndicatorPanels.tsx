@@ -12,6 +12,7 @@ import {
   type TooltipValueType,
   type XAxisProps,
 } from 'recharts'
+import { INITIAL_CHART_SIZE } from '../../constants/chart'
 import { AXIS_TICK_STYLE, CHART_MARGIN, TOOLTIP_CONTENT_STYLE, Y_AXIS_WIDTH } from '../../utils/chartUtils'
 import { INDICATORS, lineProps, type MacdKey } from './indicatorConfig'
 import type { ChartRow } from './series'
@@ -45,7 +46,7 @@ function IndicatorPanel({ title, data, xAxis, labelFormatter, valueFormatter, ch
   return (
     <div className={styles.subPanel}>
       <span className={styles.panelLabel}>{title}</span>
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height="100%" initialDimension={INITIAL_CHART_SIZE}>
         <ComposedChart data={data} margin={CHART_MARGIN}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
           <XAxis dataKey="date" interval={0} tickLine={false} {...xAxis} />

@@ -6,14 +6,15 @@ import { toggled } from '../../utils/sets'
 import { CandlestickChart } from './CandlestickChart'
 import { fmtEodTick, fmtIntradayTick, fmtTooltipLabel, getEodTicks, getIntradayTicks } from './chartAxes'
 import { ChartControls } from './ChartControls'
-import { MACD_PANELS, SUB_PANELS, type IndicatorKey } from './indicatorConfig'
+import { MACD_PANELS, SUB_PANELS } from './indicatorConfig'
 import { MacdPanel, RsiPanel, type XAxisLayout } from './IndicatorPanels'
 import { PriceChart } from './PriceChart'
 import { seriesQuery, toChartRows } from './series'
 import styles from './StockChart.module.css'
-import type { ChartView } from './view'
+import { formatIndicators, parseIndicators, type ChartView, type Mode } from './view'
 
-const X_AXIS_HEIGHT = 30
+// Intraday dates are rotated, so their labels need more room below the axis.
+const X_AXIS_HEIGHT: Record<Mode, number> = { eod: 30, intraday: 56 }
 const AGE_REFRESH_MS = 30_000
 
 type Panel = 'price' | (typeof SUB_PANELS)[number]
@@ -25,7 +26,7 @@ interface Props {
 }
 
 export function StockChart({ symbol, view, onViewChange }: Props) {
-  const [activeIndicators, setActiveIndicators] = useState<ReadonlySet<IndicatorKey>>(new Set())
+  const activeIndicators = parseIndicators(view.indicators)
   const [, setTick] = useState(0)
   const query = useQuery(seriesQuery(symbol, view))
 
@@ -65,7 +66,7 @@ export function StockChart({ symbol, view, onViewChange }: Props) {
 
   const bottomPanel: Panel = SUB_PANELS.filter((key) => activeIndicators.has(key)).at(-1) ?? 'price'
   const xAxisFor = (panel: Panel): XAxisLayout =>
-    panel === bottomPanel ? { tick: renderTick, height: X_AXIS_HEIGHT } : { tick: false, height: 0 }
+    panel === bottomPanel ? { tick: renderTick, height: X_AXIS_HEIGHT[mode] } : { tick: false, height: 0 }
   // Tooltip labels are the rows' dates.
   const labelFormatter = (label: ReactNode) => typeof label === 'string' ? fmtTooltipLabel(label, mode) : label
 
@@ -77,7 +78,7 @@ export function StockChart({ symbol, view, onViewChange }: Props) {
           view={view}
           onViewChange={onViewChange}
           activeIndicators={activeIndicators}
-          onIndicatorToggle={(key) => setActiveIndicators((prev) => toggled(prev, key))}
+          onIndicatorToggle={(key) => onViewChange({ ...view, indicators: formatIndicators(toggled(activeIndicators, key)) })}
           refreshing={loading}
           onRefresh={() => void query.refetch()}
           lastUpdated={query.dataUpdatedAt || null}

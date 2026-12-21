@@ -12,7 +12,7 @@ export function OptionsPage() {
 
   return (
     <>
-      <SearchBar onSearch={(next) => void navigate({ to: '/options/{-$symbol}', params: { symbol: next }, search: {} })} />
+      <SearchBar defaultValue={symbol} onSearch={(next) => void navigate({ to: '/options/{-$symbol}', params: { symbol: next }, search: {} })} />
       {symbol
         ? (
           <OptionsChain
