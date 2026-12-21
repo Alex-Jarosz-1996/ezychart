@@ -12,7 +12,7 @@ dependencies = [
     "python-dotenv==1.2.4",
     "slowapi==0.1.9",
     "httpx==0.28.1",
-    "massive==2.6.0",
+    "massive==2.14.0",
     "fastmcp==3.4.10",
     "redis[hiredis]==8.0.0",
 ]
